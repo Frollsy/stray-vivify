@@ -445,7 +445,7 @@ class Select {
     this.rect.x = 0
     this.rect.y = 0
     this.drawer.add_on('audio-time-update', () => {
-      this.update(pointer_last.x, this.drawer.event_time(pointer_last.y))
+      this.update(pointer_last.x, this.drawer.mouse_time(pointer_last.y))
     })
     psd.s = this
   }
