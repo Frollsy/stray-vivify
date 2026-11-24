@@ -56,6 +56,7 @@ class Pending {
    */
   pre_drag = false
   dragging_width = 0
+  len: number = 0
 
   constructor(diff_drawer: DiffDrawer, chart: Chart) {
     this.diff_drawer = diff_drawer
@@ -118,16 +119,6 @@ class Pending {
   set lane(v: number) {
     this._lane = v
     this.recreate()
-  }
-
-  _len: number = 0
-
-  get len() {
-    return this._len
-  }
-
-  set len(v: number) {
-    this._len = v
   }
 
   _display: boolean = false
@@ -224,17 +215,14 @@ class Pending {
     if (NoteType.w == 0) {
       return
     }
-
-    if (NoteType.hold.value) {
-      if (this.hold_fixed) {
-        if (!this.diff.add_notes_with_undo(this.pending_note)) notify.error('添加note失败。')
-        this.len = 0
-        this.hold_fixed = false
-        this.hold_fixed_time = 0
-      } else {
-        this.hold_fixed = true
-        this.hold_fixed_time = this.time
-      }
+    if (this.hold_fixed) {
+      if (!this.diff.add_notes_with_undo(this.pending_note)) notify.error('添加note失败。')
+      this.len = 0
+      this.hold_fixed = false
+      this.hold_fixed_time = 0
+    } else if (NoteType.hold.value) {
+      this.hold_fixed = true
+      this.hold_fixed_time = this.time
       this.recreate()
       return
     } else {
@@ -328,12 +316,12 @@ class Pending {
   copy() {
     if (!this.select) return
     const minTime = Math.min(...NoteClipboard.selected.map((x) => x.time))
-    const minLane  = Math.min(...NoteClipboard.selected.map((x) => x.lane))
+    const minLane = Math.min(...NoteClipboard.selected.map((x) => x.lane))
     NoteClipboard.clipboard.value = NoteClipboard.selected.map((x) => {
       return {
         ...x,
         time: x.time - minTime,
-        lane: x.lane - minLane,
+        lane: x.lane - minLane
       }
     })
     NoteClipboard.clipboard_width = utils.range(
@@ -551,6 +539,7 @@ export function editable_note_drawer(this: DiffDrawer, chart: Chart) {
     })
     sprite.on('mousedown', (ev) => {
       console.log('sprite: mousedown')
+      if (psd.p?.hold_fixed) return
       if (!ev.ctrlKey && !ev.altKey) pending.pre_drag_start()
       ev.stopPropagation()
     })
@@ -665,8 +654,8 @@ export function editable_note_drawer(this: DiffDrawer, chart: Chart) {
     this.app.canvas.addEventListener('mouseleave', mouseout)
     this.app.canvas.addEventListener('mousedown', (e) => {
       if (!chart.audio.paused) return
-      if (e.button == 2 || !e.ctrlKey) pending.on_right()
-      if (e.button == 0 || !e.ctrlKey) pending.on_click()
+      if (e.button == 2 && !e.ctrlKey) pending.on_right()
+      if (e.button == 0 && !e.ctrlKey) pending.on_click()
     })
     this.app.canvas.addEventListener('mouseup', (e) => {
       pending.drop()
