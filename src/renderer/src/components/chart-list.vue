@@ -308,6 +308,9 @@ function random_tip() {
   line-height: 1.5rem;
   max-width: 85%;
 }
+.su-tip * {
+  margin: 0;
+}
 
 .su-long {
   text-indent: 2em each-line;
