@@ -8,7 +8,13 @@ import {
   WatchSource
 } from 'vue'
 
-const events = ['audio-time-update', 'fuck-shown', 'scale-changed', 'meter-changed'] as const
+const events = [
+  'audio-time-update',
+  'fuck-shown',
+  'scale-changed',
+  'meter-changed',
+  'select-changed'
+] as const
 
 type eventNames = (typeof events)[number]
 

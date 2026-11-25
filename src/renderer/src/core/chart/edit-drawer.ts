@@ -588,6 +588,10 @@ export function editable_note_drawer(this: DiffDrawer, chart: Chart) {
       shadow.update()
       this.update()
     })
+    this.add_on('select-changed', () => {
+      shadow.recreate()
+      RefreshAll.refresh('select')
+    })
     this.add_on('scale-changed', () => {
       shadow.update_scale()
     })

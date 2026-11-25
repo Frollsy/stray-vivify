@@ -260,6 +260,20 @@ export namespace utils {
   }
 
   /**
+   * Find the index of the minimum value in the array.
+   * @param arr The Array to be executed
+   * @returns The index of the minimum value, or -1 for an empty array
+   */
+  export function minValueAt<T>(arr: T[]): number {
+    if (arr.length == 0) return -1
+    let index = 0
+    for (let i = 1; i < arr.length; i++) {
+      if (Number(arr[i]) < Number(arr[index])) index = i
+    }
+    return index
+  }
+
+  /**
    * Generate a slice of array on given indexes
    * @param arr
    * @param indexes {number}

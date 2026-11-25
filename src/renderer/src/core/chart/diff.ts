@@ -9,6 +9,7 @@ import { ChartTypeV2 } from '@preload/chart-types'
 import { EventHub, StopClass } from '@renderer/core/misc/eventhub'
 import { RefreshAll } from '@renderer/core/misc/refresh-all'
 import { aiMod } from '@renderer/core/chart/ai-mod'
+import { NoteClipboard } from '@renderer/core/misc/note-clipboard'
 
 function parse_type(v: string) {
   switch (v) {
@@ -911,6 +912,138 @@ export class Chart_diff extends StopClass {
 
   check_aimod() {
     this.ai_mod.value = aiMod(this.diff)
+  }
+
+  // idk why im going to make this stupid thing, but you know that's kind of shitposting
+  /**
+   * Shuffle the lanes of the given notes using the event / flag mechanism.
+   *
+   * Only the lane is rolled again: time / width / len / snm are kept, so the
+   * rhythm stays exactly the same. The lane range is computed from the notes
+   * themselves.
+   *
+   * LNs reserve their lanes from head to tail (`flags`), while notes that don't
+   * keep a lane (chips / 0-length LNs) only reserve the timestamp they belong
+   * to (`instant_flag`). Both flags are taken into account when looking for a
+   * free lane, and `instant_flag` is reset whenever the timestamp moves by more
+   * than `Storage.settings.nearest`, i.e. the same tolerance the editor uses to
+   * treat two notes as being at the same time.
+   */
+  shuffle(notes: ChartTypeV2.note[]): void {
+    if (!notes.length) return
+
+    const minLane = Math.min(...notes.map((note) => note.lane))
+    const maxLane = Math.max(...notes.map((note) => note.lane + note.width - 1))
+    const lane_count = maxLane - minLane + 1
+
+    // here 0 stands for ln-end, which release the lane-pressing flag.
+    // 1 stands for all notes to be placed.
+    // This runs in order of:
+    //   1. release those LNs (tolerance at ln-end/bp/ln-start, you know that chart)
+    //   2. do note-add at the time
+    type event =
+      | { t: 0; note: ChartTypeV2.hold_note; time: number }
+      | { t: 1; note: ChartTypeV2.note; time: number }
+    const events: event[] = []
+    for (const note of notes) {
+      if ('len' in note && note.len > 0)
+        events.push({ t: 0, note: note, time: note.time + note.len })
+      events.push({ t: 1, note: note, time: note.time })
+    }
+    events.sort((a, b) => {
+      // time first
+      if (a.time != b.time) return a.time - b.time
+      // then release, so an ending LN frees its lane for the notes starting at
+      // the very same time
+      if (a.t != b.t) return a.t - b.t
+      // in the add step, wider notes go first so they can still find a span
+      return b.note.width - a.note.width
+    })
+
+    // lanes held by LNs, from their head to their tail
+    const flags = Array<number>(lane_count).fill(0)
+    // lanes occupied by the notes of the timestamp currently being processed
+    // (instant notes never touch flags, they only live here)
+    const instant_flag = Array<number>(lane_count).fill(0)
+    let instant_time = -Infinity
+
+    // original note -> the shuffled note (with its new lane) that replaced it
+    const placed = new Map<ChartTypeV2.note, ChartTypeV2.note>()
+    const shuffled: ChartTypeV2.note[] = []
+
+    for (const event of events) {
+      // times within Storage.settings.nearest are considered the same moment;
+      // otherwise the instant occupancy starts from a clean array
+      if (!utils.around(event.time, instant_time, Storage.settings.nearest)) {
+        instant_time = event.time
+        instant_flag.fill(0)
+      }
+      if (event.t == 0) {
+        // release the lane(s) held by that LN
+        const note = placed.get(event.note)
+        if (!note) continue
+        for (let i = note.lane; i < note.lane + note.width; i++) flags[i - minLane] -= 1
+        continue
+      }
+
+      const width = event.note.width
+      // a lane is usable only when neither flag holds it
+      const occupied = flags.map((v, i) => v + instant_flag[i])
+      // guard that the note wont go out of the panel
+      // e.g. lane 2,3 and a 2width at lane 2. the end would be 3-2+1=2,
+      // thus only the lane 2 is available
+      const starts = utils.indexes_of(
+        occupied.slice(0, Math.max(occupied.length - width + 1, 0)),
+        (_, start) => occupied.slice(start, start + width).every((v) => v == 0)
+      )
+      // if there's no completely free span, put it where the flags are smallest
+      const offset =
+        starts.length > 0
+          ? utils.random(starts)
+          : Math.min(utils.minValueAt(occupied), Math.max(lane_count - width, 0))
+
+      const note: ChartTypeV2.note = { ...event.note, lane: minLane + offset }
+      placed.set(event.note, note)
+      shuffled.push(note)
+
+      // LNs keep their lane, instant notes only mark the current timestamp
+      const target = 'len' in note && note.len > 0 ? flags : instant_flag
+      for (let i = offset; i < offset + width; i++) target[i] += 1
+    }
+
+    // keep NoteClipboard pointing at the note objects that are actually in the
+    // chart (after add_note they are reactive proxies, not the raw objects)
+    const select_notes = (list: ChartTypeV2.note[]) => {
+      const raw = new Set(list.map((note) => toRaw(note)))
+      NoteClipboard.selected = this.notes.filter((note) => raw.has(toRaw(note)))
+      EventHub.dispatch('select-changed')
+    }
+
+    // nothing actually moved, don't pollute the undo stack
+    if (!notes.some((note) => placed.has(note) && placed.get(note)!.lane != note.lane)) {
+      select_notes(notes)
+      return
+    }
+
+    // and at last first remove the old notes, and add the new notes
+    const apply = (remove: ChartTypeV2.note[], add: ChartTypeV2.note[]) => {
+      for (const note of remove) this.remove_note(note)
+      for (const note of add) this.add_note(note)
+      this.force_fuck()
+    }
+
+    // one undo step for the whole shuffle, and redo replays it as a whole too;
+    // the selection follows the notes that are currently in the chart
+    const do_shuffle = () => {
+      apply(notes, shuffled)
+      select_notes(shuffled)
+      this.push_undo(() => {
+        apply(shuffled, notes)
+        select_notes(notes)
+        this.push_redo(do_shuffle)
+      })
+    }
+    do_shuffle()
   }
 
   /** @returns if the note is successfully removed */
