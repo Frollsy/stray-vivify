@@ -379,7 +379,7 @@ export namespace utils {
 
   export function variance(arr: number[], avg?: number) {
     if (!avg) avg = average(arr)
-    return arr.map(x => Math.pow(x - avg, 2)).reduce((a, b) => a + b, 0) / arr.length
+    return arr.map((x) => Math.pow(x - avg, 2)).reduce((a, b) => a + b, 0) / arr.length
   }
 }
 

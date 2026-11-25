@@ -14,7 +14,7 @@ const path = require('node:path')
 
 const root = path.resolve(__dirname, '..')
 const outDir = path.join(root, 'out')
-const layerName = process.argv[2] || process.env.CSS_LAYER_NAME || 'app'
+const layerName = 'stray'
 
 if (!/^[A-Za-z_-][\w.-]*$/.test(layerName)) {
   console.error(`[css-layer] 非法的 layer 名称: ${layerName}`)
