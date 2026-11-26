@@ -464,6 +464,21 @@ import AHref from '@renderer/components/a-elements/a-href.vue'
       <div>添加了很多（？）帮助文档。</div>
       <div>添加了生日祝福。以及，祝ivd成年快乐哦。</div>
     </build>
+    <build build="1.3.0" y="2026" m="11" d="27">
+      <template #bugs>
+        <div>修复了播放时note选择框会和实际鼠标位置错开的问题。</div>
+        <div>修复了有bumper时，面尾不能正常放置的问题、</div>
+        <div>修复了放长条头之后按E会导致无法放置note的问题。</div>
+        <div>修复了难度名不合法时，无法导出vsc的问题。</div>
+        <div>修复了旧版本太旧升上来会爆炸的一些问题</div>
+        <span>事实上是删除了patch，偷鸡这一块</span>
+      </template>
+      <div>调整了几处BPM的有效数字显示，现在应该不会被60.0000000000003之类的东西撑爆了。</div>
+      <div>添加了波形图功能，可以在轨道板中看到。来自B站的项目，经过sv的修改。</div>
+      <div>两周年预热！</div>
+      <div>添加了工字钢生成器，你可以在fn中找到它。因为太过雷霆所以没有强制更新给你们。</div>
+      <div>添加了打乱功能，在选择一些note之后可用。试试！</div>
+    </build>
   </div>
 </template>
 
