@@ -19,6 +19,7 @@ import { utils } from '@renderer/core/utils'
 import { Storage } from '@renderer/core/storage'
 import { route } from '@renderer/core/misc/route'
 import { sectionTap } from '@renderer/core/misc/section-tap'
+import { RefreshAll } from '@renderer/core/misc/refresh-all'
 import type { MeasureView, RawMeasurePoint, SpectrogramData } from '@renderer/core/bpm-measure/types'
 import {
   create_point,
@@ -152,6 +153,7 @@ function apply_to_chart() {
   chart.diff.timing = points_to_chart(raw_points.value)
   chart.diff.update_timing_list()
   chart.diff.update()
+  RefreshAll.refresh('timing')
   dirty.value = false
   notify.success('timing 已应用到当前谱面')
 }

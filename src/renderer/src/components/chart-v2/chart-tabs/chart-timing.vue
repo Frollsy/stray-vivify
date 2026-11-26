@@ -6,10 +6,12 @@ import AButton2 from '@renderer/components/a-elements/a-button2.vue'
 import ACheckbox from '@renderer/components/a-elements/a-checkbox.vue'
 import { modal } from '@renderer/core/misc/modal'
 import { route } from '@renderer/core/misc/route'
+import { RefreshAll } from '@renderer/core/misc/refresh-all'
 
 const chart = Chart.$current
 const diff = chart.diff
 const index = ref(parseInt(route.query.digest('timing-index', '-1')))
+const rkey = RefreshAll.generate_key('timing')
 const bpm_input = ref<HTMLInputElement>()
 const move1 = ref(false)
 const move2 = ref(false)
@@ -80,7 +82,6 @@ function switcher(t: number) {
 onMounted(() => {
   chart.diff.sort_timing()
 })
-
 function bpm_change(e: Event) {
   bpm_comp.value = parseFloat((e.target as HTMLInputElement).value)
 }
@@ -112,7 +113,7 @@ onUnmounted(() => chart.diff.update_timing_list())
           <a-button2 class="timing-add" msg="复制timing list" @click="copy_timing_list" />
           <a-button2 class="timing-add" msg="+new Timing" @click="add_timing" />
         </div>
-        <div class="timing-list-inner">
+        <div class="timing-list-inner" :key="rkey">
           <timing-single
             v-for="(t, idx) in diff.timing"
             :class="index == idx ? 'chart-timing-chosen' : ''"
