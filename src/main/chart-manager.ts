@@ -27,6 +27,23 @@ function timestr() {
   return `${date.getHours()}${date.getMinutes()}${date.getSeconds()}`
 }
 
+/**
+ * Turn a user-provided name (e.g. a chart's diff name) into a file name that
+ * every platform we ship on accepts. Windows rejects <>:"/\|?* and control
+ * characters, trims trailing dots/spaces, and reserves device names such as
+ * CON or COM1. Path separators are replaced instead of being kept, so the
+ * result can never escape the chart folder.
+ */
+function sanitize_file_name(fname: string): string {
+  let name = fname.replace(/[\u0000-\u001f\u007f<>:"/\\|?*]/g, '_')
+  name = name.replace(/[. ]+$/, '').trim()
+  if (!name) name = 'chart'
+
+  const stem = name.split('.')[0].toUpperCase()
+  if (/^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/.test(stem)) name = '_' + name
+  return name
+}
+
 const VSP_DIFF_NAMES = ['Opening', 'Middle', 'Finale', 'Encore']
 
 /**
@@ -211,7 +228,7 @@ export default class ChartManager {
   write_file(id: string, fname: string, data: string) {
     const chart = this.data.find((v) => v.id === id)
     if (chart) {
-      fs.writeFileSync(path.join(this.charts_folder, id, fname), data)
+      fs.writeFileSync(path.join(this.charts_folder, id, sanitize_file_name(fname)), data)
     }
   }
 
@@ -466,7 +483,7 @@ export default class ChartManager {
   }
 
   show_file(id: string, fp: string) {
-    shell.showItemInFolder(path.join(this.charts_folder, id, fp))
+    shell.showItemInFolder(path.join(this.charts_folder, id, sanitize_file_name(fp)))
   }
   show_folder(id: string, fp: string) {
     shell.openPath(path.join(this.charts_folder, id, fp))
