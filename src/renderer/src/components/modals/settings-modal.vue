@@ -110,6 +110,16 @@ onUnmounted(() => {
         <a-checkbox2 v-model="r.settings.restrict_feature" />
         <ds>限制sv的note选择功能，避免出现*你不想要*的那些note</ds>
 
+        <setting-header msg="波形图" />
+        <div>启用</div>
+        <a-checkbox2 v-model="r.settings.waveform.enabled" />
+        <div>Alpha</div>
+        <a-number-input v-model="r.settings.waveform.alpha" min="0" max="0.1" />
+        <ds>1为不透明，0为透明（完全不可见）</ds>
+        <div>宽度占比</div>
+        <a-number-input v-model="r.settings.waveform.width" min="0" max="100" step="1" />
+        <ds>波形图占整个轨道板的多少百分比。比如填50，波形图就有轨道板一半宽。</ds>
+
         <setting-header msg="防沉迷提醒" />
         <ds>我为什么要写这个？？？</ds>
         <div>启用</div>
@@ -204,7 +214,7 @@ onUnmounted(() => {
         <a-color-input v-model="r.settings.sprites.bar_color7" />
         <div>小节线<b class="rainbow-text-color">不</b>透明度</div>
         <a-number-input v-model="r.settings.sprites.bar_op" max="100" min="0" step="1" />
-        <ds>别看成透明度了。</ds>
+        <ds>别看成透明度了。100为完全不透明，0为透明即不可见</ds>
         <div>小节线宽度</div>
         <a-number-input v-model="r.settings.sprites.bar_length" min="0" />
         <ds v-if="r.settings.sprites.bar_length == 0" class="settings-warn"> 真的吗？ </ds>
