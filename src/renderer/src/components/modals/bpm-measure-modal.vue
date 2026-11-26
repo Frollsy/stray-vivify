@@ -770,25 +770,12 @@ function format_time(sec: number) {
 // ------------------------------------------------------------- metronome ---
 const metronome_on = ref(false)
 let section_tap_before = sectionTap.enabled
+let hit_disable_before = chart.hit_sounder.disable
 let last_metronome_beat = -Infinity
 
 function play_click(start_at: number, downbeat: boolean) {
   if (audio_ctx.state === 'suspended') void audio_ctx.resume()
-  const osc = audio_ctx.createOscillator()
-  const gain = audio_ctx.createGain()
-  osc.connect(gain)
-  gain.connect(audio_ctx.destination)
-  osc.type = 'square'
-  osc.frequency.value = downbeat ? 1500 : 1000
-  const at = Math.max(audio_ctx.currentTime, start_at)
-  gain.gain.setValueAtTime(downbeat ? 0.25 : 0.15, at)
-  gain.gain.exponentialRampToValueAtTime(0.001, at + 0.08)
-  osc.start(at)
-  osc.stop(at + 0.09)
-  osc.onended = () => {
-    osc.disconnect()
-    gain.disconnect()
-  }
+  chart.hit_sounder.play_sample(start_at, downbeat ? 1 : 0.6)
 }
 
 function tick_metronome() {
@@ -815,8 +802,11 @@ function toggle_metronome() {
   if (metronome_on.value) {
     section_tap_before = sectionTap.enabled
     sectionTap.enabled = true
+    hit_disable_before = chart.hit_sounder.disable
+    chart.hit_sounder.disable = true
   } else {
     sectionTap.enabled = section_tap_before
+    chart.hit_sounder.disable = hit_disable_before
   }
   last_metronome_beat = -Infinity
 }
@@ -915,7 +905,10 @@ onUnmounted(() => {
   spectrogram_worker?.terminate()
   spectrogram_worker = null
   waveform_renderer.destroy()
-  if (metronome_on.value) sectionTap.enabled = section_tap_before
+  if (metronome_on.value) {
+    sectionTap.enabled = section_tap_before
+    chart.hit_sounder.disable = hit_disable_before
+  }
   audio.pause()
   audio.play_rate = previous_play_rate
   ShortCuts.resume_listening()

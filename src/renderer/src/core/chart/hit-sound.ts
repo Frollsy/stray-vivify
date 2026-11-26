@@ -9,6 +9,8 @@ import { sectionTap } from '@renderer/core/misc/section-tap'
 const audioContext = GlobalStat.audioContext
 export class HitSoundSystem {
   hit_error = false
+  /** 为 true 时禁用谱面原有的 note 打击音，但不影响 play_sample() */
+  disable = false
   private audioBuffer: AudioBuffer | null = null
   private gainNode: GainNode | null = null
   private maxVoices = 64
@@ -34,12 +36,15 @@ export class HitSoundSystem {
   }
 
   public async play_hit() {
-    if (this.hit_error || !this.audioBuffer || !this.gainNode || !this.enabled) {
+    if (
+      this.hit_error ||
+      !this.audioBuffer ||
+      !this.gainNode ||
+      !this.enabled ||
+      this.disable
+    ) {
       return
     }
-
-    const now = audioContext.currentTime
-    this.activeVoices = this.activeVoices.filter((v) => v.endTime > now)
 
     const last = this.last_trigger
     const current = this.chart.audio.current_time - Storage.settings.offset3
@@ -58,24 +63,51 @@ export class HitSoundSystem {
         })
     this.last_trigger = this.chart.audio.current_time - Storage.settings.offset3
 
-    if (hitNote) {
-      if (this.activeVoices.length >= this.maxVoices) {
-        this.activeVoices.shift()
-      }
-      try {
-        const source = audioContext.createBufferSource()
-        source.buffer = this.audioBuffer
-        source.connect(this.gainNode)
-        source.start(now)
+    if (hitNote) this.play_sample()
+  }
 
-        // Track active voice
-        this.activeVoices.push({
-          source,
-          endTime: now + (this.audioBuffer.duration || 0.5)
-        })
-      } catch (e) {
-        console.error('Failed to play sound:', e)
+  /**
+   * 直接播放一次 hit 音效。
+   * 不受 hit_sound / disable 开关影响，供 bm 节拍器复用同一份 hit 音频。
+   */
+  public play_sample(when = audioContext.currentTime, volume = 1) {
+    if (this.hit_error || !this.audioBuffer || !this.gainNode) return
+
+    const now = audioContext.currentTime
+    const at = Math.max(now, when)
+    const scale = Math.max(0, Math.min(1, volume))
+    this.activeVoices = this.activeVoices.filter((v) => v.endTime > now)
+    if (this.activeVoices.length >= this.maxVoices) {
+      const oldest = this.activeVoices.shift()
+      try {
+        oldest?.source.stop()
+      } catch {
+        // already stopped
       }
+    }
+
+    try {
+      const source = audioContext.createBufferSource()
+      source.buffer = this.audioBuffer
+      let output: AudioNode = this.gainNode
+      if (scale !== 1) {
+        const gain = audioContext.createGain()
+        gain.gain.value = scale
+        gain.connect(this.gainNode)
+        output = gain
+      }
+      source.connect(output)
+      source.start(at)
+      this.activeVoices.push({
+        source,
+        endTime: at + (this.audioBuffer.duration || 0.5)
+      })
+      source.onended = () => {
+        source.disconnect()
+        if (output !== this.gainNode) output.disconnect()
+      }
+    } catch (e) {
+      console.error('Failed to play sound:', e)
     }
   }
 
