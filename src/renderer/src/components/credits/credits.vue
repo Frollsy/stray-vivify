@@ -48,6 +48,10 @@ const total = computed(() => utils.toTimeStr(Storage.data.value.statistics.used_
       </span>
       <s>vsb导出</s>
       <span><a-href href="https://github.com/RGBproductions/">RGBproductions</a-href></span>
+      <span>波形图</span>
+      <span>
+        <a-href href="https://github.com/CMYC4237/Bpm-Measurer">CMYC4237/Bpm-Measurer</a-href>
+      </span>
     </div>
     <div class="credits-head">Special Thanks</div>
     <div class="credits-4col">
