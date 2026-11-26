@@ -105,6 +105,11 @@ const storage = ref<storages.storage_scheme>({
     },
     restrict_feature: false,
     tap_delay: 0,
+    waveform: {
+      enabled: true,
+      alpha: 0.4,
+      width: 75,
+    }
   },
   version: Version.val,
   shortcut: '',

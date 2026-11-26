@@ -1,6 +1,10 @@
 // 波形渲染器：把波形烘焙到离屏位图，滚动时只平移位图。
 // 与 Vue 组件解耦，组件只负责传入 canvas、尺寸和视图状态。
 
+import { Container, Graphics } from 'pixi.js'
+import { Storage } from '@renderer/core/storage'
+import type { Chart } from '@renderer/core/chart/chart'
+import type { Chart_diff } from '@renderer/core/chart/diff'
 import type { MeasureView } from './types'
 import type { WaveformData, WavePeakLevel } from './waveform'
 
@@ -212,5 +216,143 @@ export class WaveformRenderer {
     this.bitmapZoom = zoom
     this.bitmapDpr = dpr
     return true
+  }
+}
+
+export interface WaveformDrawerHost {
+  chart: Chart
+  diff: Chart_diff
+  sizing: { total_width: number; lane_width: number }
+  get_y(t: number, c: number, m: number): number
+}
+
+/**
+ * 编辑器里的竖向波形层。
+ * 时间轴对应 y，振幅对应 x；只依赖 scale 和 current_time。
+ */
+export class WaveformDrawer {
+  container: Container
+  private graphics: Graphics
+  private host: WaveformDrawerHost
+  private scale = 0
+  private visible = 0
+  private anchor = 0
+  private start = 0
+  private centerX = 0
+  private halfWidth = 0
+  private widthSetting = -1
+
+  constructor(host: WaveformDrawerHost) {
+    this.host = host
+    this.container = new Container({ label: 'waveform', zIndex: 0 })
+    this.container.alpha = Math.max(0, Math.min(1, Storage.settings.waveform.alpha))
+    this.container.visible = Storage.settings.waveform.enabled
+    this.graphics = new Graphics()
+    this.container.addChild(this.graphics)
+    this.resize()
+  }
+
+  resize() {
+    const boardWidth = this.host.diff.max_lane.value * this.host.sizing.lane_width
+    this.centerX = 50 + boardWidth / 2
+    const percent = Math.max(0, Math.min(100, Storage.settings.waveform.width))
+    this.halfWidth = (boardWidth * percent) / 200
+    this.widthSetting = Storage.settings.waveform.width
+    // 下一次 update 强制重建
+    this.scale = 0
+  }
+
+  update(current: number) {
+    const settings = Storage.settings.waveform
+    this.container.visible = settings.enabled
+    this.container.alpha = Math.max(0, Math.min(1, settings.alpha))
+    if (!settings.enabled) return
+
+    if (settings.width !== this.widthSetting) this.resize()
+
+    const scale = Storage.computes.mul.value
+    const visible = Math.max(500, Storage.computes.visible.value)
+    if (
+      !this.scale ||
+      scale !== this.scale ||
+      visible !== this.visible ||
+      current < this.anchor - visible / 2 ||
+      current > this.anchor + visible / 2
+    ) {
+      this.rebuild(current, scale, visible)
+    }
+    this.container.y = this.host.get_y(this.start, current, scale)
+  }
+
+  destroy() {
+    this.container.destroy({ children: true })
+  }
+
+  private rebuild(current: number, scale: number, visible: number) {
+    const waveform = this.host.chart.audio.waveform
+    const start = current - visible
+    const end = current + visible * 2
+    const rows = Math.max(1, Math.ceil((end - start) * scale))
+    const samplesPerRow = waveform.sampleRate / (scale * 1000)
+
+    let level: WavePeakLevel | null = null
+    for (const candidate of waveform.levels) {
+      if (candidate.stride <= samplesPerRow) level = candidate
+      else break
+    }
+
+    const peaks = new Float32Array(rows)
+    for (let row = 0; row < rows; row++) {
+      const time = start + row / scale
+      let sampleStart = Math.floor((time / 1000) * waveform.sampleRate)
+      let sampleEnd = Math.floor(((time + 1 / scale) / 1000) * waveform.sampleRate)
+
+      if (sampleEnd <= 0 || sampleStart >= waveform.samples.length) continue
+      if (sampleStart < 0) sampleStart = 0
+      if (sampleEnd <= sampleStart) sampleEnd = sampleStart + 1
+      if (sampleEnd > waveform.samples.length) sampleEnd = waveform.samples.length
+
+      let min = 0
+      let max = 0
+      if (level) {
+        const stride = level.stride
+        const first = Math.floor(sampleStart / stride)
+        const last = Math.floor((sampleEnd - 1) / stride)
+        min = level.min[first]
+        max = level.max[first]
+        for (let b = first + 1; b <= last; b++) {
+          const lo = level.min[b]
+          const hi = level.max[b]
+          if (lo < min) min = lo
+          if (hi > max) max = hi
+        }
+      } else {
+        min = waveform.samples[sampleStart]
+        max = min
+        for (let i = sampleStart + 1; i < sampleEnd; i++) {
+          const value = waveform.samples[i]
+          if (value < min) min = value
+          if (value > max) max = value
+        }
+      }
+
+      peaks[row] = Math.max(Math.abs(min), Math.abs(max))
+    }
+
+    this.graphics.clear()
+    this.graphics.moveTo(this.centerX, 0)
+    for (let row = 0; row < rows; row++) {
+      this.graphics.lineTo(this.centerX + peaks[row] * this.halfWidth, -row)
+    }
+    for (let row = rows - 1; row >= 0; row--) {
+      this.graphics.lineTo(this.centerX - peaks[row] * this.halfWidth, -row)
+    }
+    this.graphics.closePath()
+    this.graphics.fill('#2dd4bf')
+
+    this.scale = scale
+    this.visible = visible
+    this.anchor = current
+    this.start = start
   }
 }
