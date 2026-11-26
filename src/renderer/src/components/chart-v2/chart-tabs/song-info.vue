@@ -79,7 +79,7 @@ const pkey = RefreshAll.generate_key('song-cover')
     </div>
     <div class="song-info-inner">
       <div class="song-info-single song-info-diff-choose">
-        <div :key="dkey">
+        <div :key="dkey" class="diff-choice">
           <div>选择难度：</div>
           <a-select v-model="dix" :options="options()" />
         </div>
@@ -134,7 +134,6 @@ const pkey = RefreshAll.generate_key('song-cover')
 }
 .song-info-single > div:first-child {
   display: flex;
-  justify-content: space-between;
 }
 .song-info-diff-choose {
   display: flex;

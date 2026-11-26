@@ -1072,7 +1072,7 @@ onUnmounted(() => {
                 </div>
                 <div class="bm-point-grid">
                   <label>
-                    <span>时间 (ms)</span>
+                    <span>时间 (ms) /{{utils.toTimeStr(p.time, 3)}}</span>
                     <input
                       class="bm-input"
                       type="number"
