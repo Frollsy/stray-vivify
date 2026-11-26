@@ -84,7 +84,7 @@ function generate(p: PatternData) {
 .gnrt-list > div:hover {
   background: var(--button-hover);
 }
-.a-select {
+.fn-generator .a-select {
   min-width: min-content;
 }
 </style>
