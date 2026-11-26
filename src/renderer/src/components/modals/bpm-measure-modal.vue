@@ -826,58 +826,6 @@ function is_beat_lit(offset: number) {
   return beat === offset
 }
 
-// ------------------------------------------------------------------ json ---
-const import_input = ref<HTMLInputElement | null>(null)
-
-function export_json() {
-  const config = {
-    version: '2.0',
-    points: sorted_raw.value.map((p) => ({
-      time: Math.round(p.time * 1000),
-      bpm: p.bpm,
-      num: p.num,
-      den: p.den
-    }))
-  }
-  const blob = new Blob([JSON.stringify(config, null, 2)], { type: 'application/json' })
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = `timing_config_${Date.now()}.json`
-  a.click()
-  URL.revokeObjectURL(url)
-  notify.success('timing 配置已导出')
-}
-
-function on_import(e: Event) {
-  const input = e.target as HTMLInputElement
-  const file = input.files?.[0]
-  input.value = ''
-  if (!file) return
-  const reader = new FileReader()
-  reader.onload = () => {
-    try {
-      const config = JSON.parse(String(reader.result)) as {
-        points?: { time: number; bpm: number; num?: number; den?: number }[]
-      }
-      if (!Array.isArray(config.points)) {
-        notify.error('无效的 timing 配置文件。')
-        return
-      }
-      raw_points.value = config.points
-        .filter((p) => Number.isFinite(p.time) && Number.isFinite(p.bpm) && p.bpm > 0)
-        .map((p) => create_point(p.time / 1000, p.bpm, p.num ?? 4, p.den ?? 4))
-      if (!raw_points.value.length) raw_points.value = [create_point(0, 120)]
-      dirty.value = true
-      request_paint()
-      notify.success('timing 配置已导入')
-    } catch {
-      notify.error('解析 timing 配置文件失败。')
-    }
-  }
-  reader.readAsText(file)
-}
-
 function on_log_input(e: Event) {
   const v = parseInt((e.target as HTMLInputElement).value)
   spec_log_base.value = Number.isFinite(v) ? Math.max(1, Math.min(200, v)) : 50
@@ -1019,46 +967,25 @@ onUnmounted(() => {
         </div>
 
         <aside class="bm-sidebar">
-          <div class="bm-side-head">
-            <div>
-              <h2>节奏配置</h2>
-              <small>TIMING INSPECTOR</small>
+          <section class="bm-tempo">
+            <div class="bm-caption"><span>当前节奏</span><small>BEATS PER MINUTE</small></div>
+            <div class="bm-tempo-value">
+              <strong>{{ active_point.bpm.toFixed(2) }}</strong><span>BPM</span>
             </div>
-            <div class="bm-side-actions">
-              <button class="bm-mini" title="从谱面重新读取 timing" @click="load_from_chart">
-                读取
-              </button>
-              <button class="bm-mini" title="导入 JSON" @click="import_input?.click()">导入</button>
-              <button class="bm-mini" title="导出 JSON" @click="export_json">导出</button>
-              <input
-                ref="import_input"
-                class="bm-file"
-                type="file"
-                accept=".json,application/json"
-                @change="on_import"
+            <div class="bm-beats">
+              <i
+                v-for="b in 4"
+                :key="b"
+                :class="{ 'is-on': playing && is_beat_lit(b - 1) }"
               />
             </div>
-          </div>
+            <div class="bm-tempo-meta">
+              <span>{{ (60000 / active_point.bpm).toFixed(1) }} ms / 拍</span>
+              <span>{{ points.length }} 个节奏段落</span>
+            </div>
+          </section>
 
           <div class="bm-side-scroll">
-            <section class="bm-tempo">
-              <div class="bm-caption"><span>当前节奏</span><small>BEATS PER MINUTE</small></div>
-              <div class="bm-tempo-value">
-                <strong>{{ active_point.bpm.toFixed(2) }}</strong><span>BPM</span>
-              </div>
-              <div class="bm-beats">
-                <i
-                  v-for="b in 4"
-                  :key="b"
-                  :class="{ 'is-on': playing && is_beat_lit(b - 1) }"
-                />
-              </div>
-              <div class="bm-tempo-meta">
-                <span>{{ (60000 / active_point.bpm).toFixed(1) }} ms / 拍</span>
-                <span>{{ points.length }} 个节奏段落</span>
-              </div>
-            </section>
-
             <div class="bm-field">
               <div class="bm-field-row">
                 <label>频谱对数比例</label>
@@ -1432,35 +1359,6 @@ onUnmounted(() => {
   min-height: 0;
 }
 
-.bm-side-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--bm-line);
-  background: rgba(12, 17, 24, 0.45);
-  flex-shrink: 0;
-}
-
-.bm-side-head h2 {
-  font-size: 0.9rem;
-  margin: 0;
-  font-weight: 600;
-  color: var(--bm-ink);
-}
-
-.bm-side-head small {
-  font-size: 0.58rem;
-  letter-spacing: 0.1em;
-  color: var(--bm-ink-faint);
-}
-
-.bm-side-actions {
-  display: flex;
-  gap: 3px;
-}
-
 .bm-mini {
   border: 1px solid var(--bm-line);
   background: transparent;
@@ -1479,10 +1377,6 @@ onUnmounted(() => {
   border-color: rgba(45, 212, 191, 0.4);
 }
 
-.bm-file {
-  display: none;
-}
-
 .bm-side-scroll {
   flex: 1;
   overflow-y: auto;
@@ -1493,6 +1387,7 @@ onUnmounted(() => {
   padding: 10px 12px;
   border-bottom: 1px solid var(--bm-line);
   background: rgba(12, 17, 24, 0.3);
+  flex-shrink: 0;
 }
 
 .bm-caption {
