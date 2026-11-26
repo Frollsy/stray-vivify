@@ -48,6 +48,8 @@ const show_beat_time = computed(
       />
       <div v-else class="fn-time-hit-err">打击音加载失败。</div>
     </template>
+    <label>Alpha: {{ Storage.settings.note_alpha }}</label>
+    <a-range v-model="Storage.settings.note_alpha" max="100" min="0" step="1" />
   </div>
 </template>
 <style>

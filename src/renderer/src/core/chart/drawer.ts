@@ -275,6 +275,13 @@ export class DiffDrawer extends StopClass {
       }
       this.drawers.bottom_bpm.init(this.sizing.total_width)
     }
+    const apply_note_alpha = () => {
+      const alpha = Math.max(0, Math.min(100, Storage.settings.note_alpha)) / 100
+      this.drawers.notes.container.alpha = alpha
+      this.drawers.ln.container.alpha = alpha
+    }
+    apply_note_alpha()
+    this.watch(() => Storage.settings.note_alpha, apply_note_alpha)
     this.app.stage.addChild(this.drawers.waveform.container)
     /* decoration line */
     this.create_decoration()

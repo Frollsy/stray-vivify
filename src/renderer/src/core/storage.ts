@@ -74,6 +74,7 @@ const storage = ref<storages.storage_scheme>({
     bar_from_0: true,
     hit_volume: 100,
     music_volume: 100,
+    note_alpha: 100,
     pooling: {
       ahead: 5000,
       interval: 2000

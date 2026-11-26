@@ -562,6 +562,7 @@ export namespace storages {
     hit_sound: boolean
     music_volume: number
     hit_volume: number
+    note_alpha: number
 
     frame_time: boolean
 
