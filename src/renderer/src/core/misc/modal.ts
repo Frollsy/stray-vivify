@@ -19,6 +19,7 @@ import AntiAddictModal from '@renderer/components/modals/anti-addict-modal.vue'
 import FnTabsModal from '@renderer/components/modals/fn-tabs-modal.vue'
 import H2pModal from '@renderer/components/modals/h2p-modal.vue'
 import TapBpmModal from '@renderer/components/modals/tap-bpm-modal.vue'
+import BpmMeasureModal from '@renderer/components/modals/bpm-measure-modal.vue'
 
 export class modal<T extends Component> {
   static SettingModal = new modal(SettingsModal)
@@ -40,6 +41,7 @@ export class modal<T extends Component> {
   static FnTabsModal = new modal(FnTabsModal)
   static H2PModal = new modal(H2pModal)
   static TapBPMModal = new modal(TapBpmModal)
+  static BpmMeasureModal = new modal(BpmMeasureModal)
 
   component: T
   readonly priority: number

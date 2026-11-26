@@ -562,6 +562,7 @@ export namespace storages {
     hit_sound: boolean
     music_volume: number
     hit_volume: number
+    note_alpha: number
 
     frame_time: boolean
 
@@ -618,6 +619,13 @@ export namespace storages {
     }
     restrict_feature: boolean
     tap_delay: number
+
+    waveform: {
+      enabled: boolean
+      alpha: number
+      width: number
+      reverse: boolean
+    }
   }
   export interface statistics {
     first_open: number

@@ -5,6 +5,7 @@ import { Intervals } from '@renderer/core/misc/intervals'
 import { utils } from '@renderer/core/utils'
 import { GlobalStat } from '@renderer/core/globalStat'
 import { Storage } from '@renderer/core/storage'
+import { get_waveform_data, type WaveformData } from '@renderer/core/bpm-measure/waveform'
 
 type ms = number
 type second = number
@@ -35,6 +36,12 @@ function get_music_gain(): GainNode {
 export class Chart_audio {
   chart: Chart
   buffer: AudioBuffer
+  private _waveform: WaveformData | null = null
+  /** 打开曲目时预计算好的波形峰值数据 */
+  get waveform(): WaveformData {
+    if (!this._waveform) this._waveform = get_waveform_data(this.buffer)
+    return this._waveform
+  }
   private readonly ctx: AudioContext
   /** 正在播放的 source（时间 >= 0 时存在） */
   private source: AudioBufferSourceNode | null = null
@@ -59,6 +66,7 @@ export class Chart_audio {
   constructor(ch: Chart, buffer: AudioBuffer, length: number) {
     this.chart = ch
     this.buffer = buffer
+    this._waveform = get_waveform_data(buffer)
     this.ctx = GlobalStat.audioContext
     this.length = length
     this._play_rate = 1

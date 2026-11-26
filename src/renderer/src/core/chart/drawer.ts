@@ -18,7 +18,9 @@ import { Chart } from '@renderer/core/chart/chart'
 import { GlobalStat } from '@renderer/core/globalStat'
 import { Skin } from '@renderer/core/misc/skin'
 import { NoteProps } from '@renderer/core/misc/note-props'
+import { WaveformDrawer } from '@renderer/core/bpm-measure/waveform-renderer'
 import getTexture = Skin.getTexture
+import { route } from '@renderer/core/misc/route'
 
 const mul = Storage.computes.mul
 
@@ -155,6 +157,7 @@ export class DiffDrawer extends StopClass {
     x_expand: number
   }
   drawers: {
+    waveform: WaveformDrawer
     notes: DrawerExtension<Sprite, ChartTypeV2.note>
     ln: DrawerExtension<Sprite, ChartTypeV2.note>
     beat: DrawerExtension<Graphics, [number, number]>
@@ -259,7 +262,9 @@ export class DiffDrawer extends StopClass {
         },
         { label: 'tick' }
       )
+      const waveform_drawer = new WaveformDrawer(this)
       this.drawers = {
+        waveform: waveform_drawer,
         notes: note_drawer,
         ln: ln_drawer,
         beat: beat_drawer,
@@ -270,6 +275,14 @@ export class DiffDrawer extends StopClass {
       }
       this.drawers.bottom_bpm.init(this.sizing.total_width)
     }
+    const apply_note_alpha = () => {
+      const alpha = Math.max(0, Math.min(100, Storage.settings.note_alpha)) / 100
+      this.drawers.notes.container.alpha = alpha
+      this.drawers.ln.container.alpha = alpha
+    }
+    apply_note_alpha()
+    this.watch(() => Storage.settings.note_alpha, apply_note_alpha)
+    this.app.stage.addChild(this.drawers.waveform.container)
     /* decoration line */
     this.create_decoration()
     this.app.stage.addChild(
@@ -296,6 +309,13 @@ export class DiffDrawer extends StopClass {
       this.drawers.beat.recreate(...this.diff.shown_timing_list.beat_list)
       this.update()
     })
+    this.watch(
+      () => Storage.settings.waveform,
+      () => {
+        this.drawers.waveform?.update(this.chart.audio.current_time)
+      },
+      { deep: true }
+    )
   }
 
   create_decoration() {
@@ -338,9 +358,11 @@ export class DiffDrawer extends StopClass {
   }
 
   update() {
+    if (route.tab.value != 1) return
     const time = this.chart.audio.current_time
     const m = mul.value
     const to_note = this.diff.to_note
+    this.drawers.waveform?.update(time)
     this.drawers.notes.update((sprite, i) => {
       sprite.y = this.get_y(to_note(i).time, time, m)
     })
@@ -374,6 +396,7 @@ export class DiffDrawer extends StopClass {
 
     this.drawers.bpm_text.recreate(...this.diff.shown_timing)
     this.drawers.tick.recreate(...this.diff.shown_timing_list.ticks)
+    this.drawers.waveform?.update(this.chart.audio.current_time)
     this.drawers.bottom_bpm.update(this.diff)
   }
 
@@ -423,6 +446,8 @@ export class DiffDrawer extends StopClass {
         this.app.canvas.parentElement.style.width = `${this.sizing.total_width}px`
     this.create_decoration()
     this.setculling()
+    this.drawers.waveform?.resize()
+    this.drawers.waveform?.update(this.chart.audio.current_time)
     this.drawers.bottom_bpm.on_resize(this.sizing.total_width)
   }
 

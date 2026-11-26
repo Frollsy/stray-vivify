@@ -6,10 +6,12 @@ import AButton2 from '@renderer/components/a-elements/a-button2.vue'
 import ACheckbox from '@renderer/components/a-elements/a-checkbox.vue'
 import { modal } from '@renderer/core/misc/modal'
 import { route } from '@renderer/core/misc/route'
+import { RefreshAll } from '@renderer/core/misc/refresh-all'
 
 const chart = Chart.$current
 const diff = chart.diff
-const index = ref(parseInt(route.query.digest('timing-index', "-1")))
+const index = ref(parseInt(route.query.digest('timing-index', '-1')))
+const rkey = RefreshAll.generate_key('timing')
 const bpm_input = ref<HTMLInputElement>()
 const move1 = ref(false)
 const move2 = ref(false)
@@ -80,7 +82,6 @@ function switcher(t: number) {
 onMounted(() => {
   chart.diff.sort_timing()
 })
-
 function bpm_change(e: Event) {
   bpm_comp.value = parseFloat((e.target as HTMLInputElement).value)
 }
@@ -93,6 +94,11 @@ function open_tap() {
   modal.TapBPMModal.show({})
 }
 
+function open_bpm_measure() {
+  modal.BpmMeasureModal.show({})
+  index.value = -1
+}
+
 onUnmounted(() => chart.diff.update_timing_list())
 </script>
 
@@ -102,11 +108,12 @@ onUnmounted(() => chart.diff.update_timing_list())
       <div class="timing-list">
         <div class="timing-header">
           <div style="flex: 1">Timing List</div>
+          <a-button2 class="timing-add" msg="波形图" @click="open_bpm_measure()" />
           <a-button2 class="timing-add" msg="Tap BPM" @click="open_tap()" />
           <a-button2 class="timing-add" msg="复制timing list" @click="copy_timing_list" />
           <a-button2 class="timing-add" msg="+new Timing" @click="add_timing" />
         </div>
-        <div class="timing-list-inner">
+        <div class="timing-list-inner" :key="rkey">
           <timing-single
             v-for="(t, idx) in diff.timing"
             :class="index == idx ? 'chart-timing-chosen' : ''"
@@ -191,6 +198,8 @@ onUnmounted(() => chart.diff.update_timing_list())
   border-bottom: 2px solid #b8dcee;
   margin-bottom: 10px;
   display: flex;
+  flex-wrap: wrap;
+  row-gap: 4px;
   justify-content: space-between;
   padding-left: 15px;
   gap: 5px;
@@ -206,11 +215,14 @@ onUnmounted(() => chart.diff.update_timing_list())
 .timing-list {
   padding: 15px;
   height: 100%;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
 }
 .timing-list-inner {
   overflow-y: auto;
-  max-height: calc(100% - 60px - 2rem);
-  height: 100%;
+  flex: 1 1 0;
+  min-height: 0;
 }
 .chart-timing-chosen {
   background: var(--button-hover);
