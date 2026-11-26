@@ -995,6 +995,39 @@ onUnmounted(() => {
               />
             </div>
 
+            <div class="bm-field">
+              <div class="bm-field-row">
+                <label>音乐音量</label>
+                <b>{{ Storage.settings.music_volume }}</b>
+              </div>
+              <input
+                class="bm-range"
+                type="range"
+                min="0"
+                max="100"
+                step="1"
+                v-model.number="Storage.settings.music_volume"
+              />
+            </div>
+
+            <div class="bm-field">
+              <div class="bm-field-row">
+                <label>打击音量</label>
+                <b>{{ Storage.settings.hit_volume }}</b>
+              </div>
+              <input
+                class="bm-range"
+                type="range"
+                min="0"
+                max="300"
+                step="1"
+                v-model.number="Storage.settings.hit_volume"
+              />
+              <div v-if="chart.hit_sounder.hit_error" class="bm-hint">
+                打击音加载失败。
+              </div>
+            </div>
+
             <div class="bm-spec-status">
               <template v-if="spec_status === 'computing'">
                 <span class="bm-spin" /> 频谱计算中 {{ Math.round(spec_progress * 100) }}%
@@ -1087,11 +1120,6 @@ onUnmounted(() => {
                 应用到当前段落
               </button>
             </section>
-          </div>
-
-          <div class="bm-side-foot">
-            <span><i class="bm-live-dot" /> LOCAL AUDIO ENGINE</span>
-            <span>精确到每一拍</span>
           </div>
         </aside>
       </div>
@@ -1699,24 +1727,6 @@ onUnmounted(() => {
 .bm-apply-tap:disabled {
   opacity: 0.4;
   cursor: not-allowed;
-}
-
-.bm-side-foot {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 5px 12px;
-  border-top: 1px solid var(--bm-line);
-  font-size: 0.58rem;
-  letter-spacing: 0.04em;
-  color: var(--bm-ink-faint);
-  flex-shrink: 0;
-}
-
-.bm-side-foot span {
-  display: flex;
-  align-items: center;
-  gap: 4px;
 }
 
 .bm-transport {
