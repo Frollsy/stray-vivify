@@ -16,15 +16,18 @@ import { GlobalStat } from '@renderer/core/globalStat'
 import { ShortCuts } from '@renderer/core/misc/shortcut'
 import { notify } from '@renderer/core/misc/notify'
 import { utils } from '@renderer/core/utils'
+import { Storage } from '@renderer/core/storage'
+import { route } from '@renderer/core/misc/route'
+import { sectionTap } from '@renderer/core/misc/section-tap'
 import type { MeasureView, RawMeasurePoint, SpectrogramData } from '@renderer/core/bpm-measure/types'
 import {
   create_point,
+  derive_timing,
   get_beat_at_time,
   get_point_at_time,
   get_time_at_beat_index,
   points_from_chart,
-  points_to_chart,
-  recalculate_timing
+  points_to_chart
 } from '@renderer/core/bpm-measure/timing'
 import {
   run_spectrogram_job,
@@ -66,44 +69,22 @@ const duration = Math.max(0.001, audio.length / 1000)
 const dpr = window.devicePixelRatio || 1
 
 // ---------------------------------------------------------------- timing ----
-const initial_timing = points_from_chart(chart.diff.timing)
-const offset = ref(initial_timing.offset)
-const raw_points = ref<RawMeasurePoint[]>(initial_timing.points)
+const initial_points = points_from_chart(chart.diff.timing)
+const raw_points = ref<RawMeasurePoint[]>(
+  initial_points.length ? initial_points : [create_point(0, 120)]
+)
 const dirty = ref(false)
 
-const points = computed(() => recalculate_timing(offset.value, raw_points.value))
-const sorted_raw = computed(() =>
-  [...raw_points.value].sort((a, b) => a.beatIndex - b.beatIndex)
-)
-const time_map = computed(() => new Map(points.value.map((p) => [p.id, p.time])))
+const points = computed(() => derive_timing(raw_points.value))
+const sorted_raw = computed(() => [...raw_points.value].sort((a, b) => a.time - b.time))
 const current_time = computed(() => audio.refs.current_ms.value / 1000)
 const playing = computed(() => !audio.refs.paused.value)
 const active_point = computed(() => get_point_at_time(current_time.value, points.value).point)
 const active_beat = computed(() => Math.floor(get_beat_at_time(current_time.value, points.value)))
 
-const offset_text = ref(offset.value.toFixed(3))
-watch(offset, (v) => {
-  if (Math.abs(parseFloat(offset_text.value) - v) > 0.0001) offset_text.value = v.toFixed(3)
-})
-
 function mark_dirty() {
   dirty.value = true
   request_paint()
-}
-
-function set_offset(value: number) {
-  offset.value = Math.round(value * 1000) / 1000
-  mark_dirty()
-}
-
-function on_offset_input(e: Event) {
-  offset_text.value = (e.target as HTMLInputElement).value
-}
-
-function commit_offset() {
-  const v = parseFloat(offset_text.value)
-  if (Number.isFinite(v)) set_offset(v)
-  offset_text.value = offset.value.toFixed(3)
 }
 
 function update_bpm(id: string, bpm: number) {
@@ -126,22 +107,15 @@ function on_bpm_change(p: RawMeasurePoint, e: Event) {
   mark_dirty()
 }
 
-function on_beat_change(p: RawMeasurePoint, e: Event) {
+function on_time_change(p: RawMeasurePoint, e: Event) {
   const el = e.target as HTMLInputElement
-  const v = parseFloat(el.value)
-  if (!Number.isFinite(v) || v < 0) {
-    el.value = String(p.beatIndex)
+  const ms = parseFloat(el.value)
+  if (!Number.isFinite(ms)) {
+    el.value = String(Math.round(p.time * 1000))
     return
   }
-  const rounded = Math.round(v * 1e6) / 1e6
-  // 拍索引重复会让两段的起点落在同一时间，直接在输入时拦下来
-  if (raw_points.value.some((x) => x.id !== p.id && Math.abs(x.beatIndex - rounded) < 1e-6)) {
-    el.value = String(p.beatIndex)
-    notify.error('已经有相同拍索引的段落了。')
-    return
-  }
-  p.beatIndex = rounded
-  el.value = String(rounded)
+  p.time = ms / 1000
+  el.value = String(Math.round(p.time * 1000))
   mark_dirty()
 }
 
@@ -150,13 +124,13 @@ function on_enter(e: KeyboardEvent) {
 }
 
 function add_point() {
-  const sorted = sorted_raw.value
-  const last = sorted[sorted.length - 1]
-  const beat = last ? last.beatIndex + 1 : 0
-  if (sorted.some((p) => Math.abs(p.beatIndex - beat) < 1e-6)) return
-  raw_points.value.push(
-    create_point(beat, last?.bpm ?? 120, last?.num ?? 4, last?.den ?? 4)
-  )
+  const time = current_time.value
+  if (raw_points.value.some((p) => Math.abs(p.time - time) < 0.05)) {
+    notify.error('该时间点已有 timing。')
+    return
+  }
+  const active = get_point_at_time(time, points.value).point
+  raw_points.value.push(create_point(time, active.bpm, active.num, active.den))
   mark_dirty()
 }
 
@@ -168,16 +142,14 @@ function remove_point(id: string) {
 
 function load_from_chart() {
   const init = points_from_chart(chart.diff.timing)
-  offset.value = init.offset
-  offset_text.value = init.offset.toFixed(3)
-  raw_points.value = init.points
+  raw_points.value = init.length ? init : [create_point(0, 120)]
   dirty.value = false
   request_paint()
   notify.normal('已从谱面读取 timing')
 }
 
 function apply_to_chart() {
-  chart.diff.timing = points_to_chart(offset.value, raw_points.value)
+  chart.diff.timing = points_to_chart(raw_points.value)
   chart.diff.update_timing_list()
   chart.diff.update()
   dirty.value = false
@@ -583,7 +555,7 @@ function draw_overlay() {
 
 // ------------------------------------------------------------ interaction --
 interface DragState {
-  type: 'offset' | 'bpm'
+  type: 'time' | 'bpm'
   point_id: string
   beat_index: number
 }
@@ -622,11 +594,7 @@ function on_mouse_down(e: MouseEvent) {
       if (dist < 15 && dist < best_dist) {
         best_dist = dist
         if (beat_offset === 0) {
-          if (i === 0) {
-            best = { type: 'offset', point_id: point.id, beat_index }
-          } else {
-            best = { type: 'bpm', point_id: pts[i - 1].id, beat_index }
-          }
+          best = { type: 'time', point_id: point.id, beat_index }
         } else {
           best = { type: 'bpm', point_id: point.id, beat_index }
         }
@@ -653,8 +621,15 @@ function on_drag_move(e: MouseEvent) {
   const x = e.clientX - rect.left
   const mouse_time = x_to_time(x)
 
-  if (drag.type === 'offset') {
-    set_offset(mouse_time)
+  if (drag.type === 'time') {
+    const raw = raw_points.value.find((p) => p.id === drag?.point_id)
+    if (!raw) return
+    const sorted = sorted_raw.value
+    const index = sorted.findIndex((p) => p.id === raw.id)
+    const lower = index > 0 ? sorted[index - 1].time + 0.001 : -Infinity
+    const upper = index < sorted.length - 1 ? sorted[index + 1].time - 0.001 : Infinity
+    raw.time = utils.clamp(mouse_time, lower, upper)
+    mark_dirty()
     return
   }
 
@@ -710,12 +685,20 @@ function on_wheel(e: WheelEvent) {
 
   if (snap_to_time.value) {
     if (delta_x === 0 && delta_y === 0) return
-    // 固定播放头模式下，滚轮改为调节音频时间
-    seek(current_time.value + (delta_x + delta_y) / view.zoom)
+    // 固定播放头模式下，滚轮改为调节音频时间；方向跟 reverse_scroll 对齐
+    const direction = Storage.settings.reverse_scroll ? 1 : -1
+    seek(current_time.value + ((delta_x + delta_y) / view.zoom) * direction)
     return
   }
 
-  view.scrollLeft = Math.max(0, Math.min(view.scrollLeft + delta_y + delta_x, max_scroll()))
+  const direction = Storage.settings.reverse_scroll ? 1 : -1
+  view.scrollLeft = Math.max(
+    0,
+    Math.min(
+      view.scrollLeft + (delta_y + delta_x) * direction,
+      max_scroll()
+    )
+  )
   request_paint()
 }
 
@@ -745,16 +728,6 @@ function zoom_by(factor: number) {
 
 function set_zoom(value: number) {
   zoom_to(value)
-}
-
-function fit_audio() {
-  if (stage_w.value <= 0) return
-  const next = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, stage_w.value / duration))
-  view.zoom = next
-  view_zoom.value = next
-  if (snap_to_time.value) sync_snap_view()
-  else view.scrollLeft = 0
-  request_paint()
 }
 
 // -------------------------------------------------------------- playback ---
@@ -796,6 +769,7 @@ function format_time(sec: number) {
 
 // ------------------------------------------------------------- metronome ---
 const metronome_on = ref(false)
+let section_tap_before = sectionTap.enabled
 let last_metronome_beat = -Infinity
 
 function play_click(start_at: number, downbeat: boolean) {
@@ -838,6 +812,12 @@ function tick_metronome() {
 
 function toggle_metronome() {
   metronome_on.value = !metronome_on.value
+  if (metronome_on.value) {
+    section_tap_before = sectionTap.enabled
+    sectionTap.enabled = true
+  } else {
+    sectionTap.enabled = section_tap_before
+  }
   last_metronome_beat = -Infinity
 }
 
@@ -851,10 +831,9 @@ const import_input = ref<HTMLInputElement | null>(null)
 
 function export_json() {
   const config = {
-    version: '1.0',
-    offset: Math.round(offset.value * 1000) / 1000,
+    version: '2.0',
     points: sorted_raw.value.map((p) => ({
-      beatIndex: p.beatIndex,
+      time: Math.round(p.time * 1000),
       bpm: p.bpm,
       num: p.num,
       den: p.den
@@ -879,18 +858,15 @@ function on_import(e: Event) {
   reader.onload = () => {
     try {
       const config = JSON.parse(String(reader.result)) as {
-        offset?: number
-        points?: { beatIndex: number; bpm: number; num?: number; den?: number }[]
+        points?: { time: number; bpm: number; num?: number; den?: number }[]
       }
-      if (typeof config.offset !== 'number' || !Array.isArray(config.points)) {
+      if (!Array.isArray(config.points)) {
         notify.error('无效的 timing 配置文件。')
         return
       }
-      offset.value = config.offset
-      offset_text.value = config.offset.toFixed(3)
-      raw_points.value = config.points.map((p) =>
-        create_point(p.beatIndex, p.bpm, p.num ?? 4, p.den ?? 4)
-      )
+      raw_points.value = config.points
+        .filter((p) => Number.isFinite(p.time) && Number.isFinite(p.bpm) && p.bpm > 0)
+        .map((p) => create_point(p.time / 1000, p.bpm, p.num ?? 4, p.den ?? 4))
       if (!raw_points.value.length) raw_points.value = [create_point(0, 120)]
       dirty.value = true
       request_paint()
@@ -932,6 +908,14 @@ watch(current_time, () => {
   tick_metronome()
   request_paint()
 })
+
+watch(
+  () => route.route.value,
+  () => {
+    // 路由离开编辑器（包括返回 chart-list）时直接关闭，不应用未保存的 timing
+    closeModal()
+  }
+)
 
 watch([spec_full, spec_log_base, points], request_paint)
 
@@ -983,6 +967,7 @@ onUnmounted(() => {
   spectrogram_worker?.terminate()
   spectrogram_worker = null
   waveform_renderer.destroy()
+  if (metronome_on.value) sectionTap.enabled = section_tap_before
   audio.pause()
   audio.play_rate = previous_play_rate
   ShortCuts.resume_listening()
@@ -1004,7 +989,6 @@ onUnmounted(() => {
           </template>
         </div>
         <div class="bm-presets">
-          <button class="bm-preset" title="显示完整音频" @click="fit_audio">适配</button>
           <button
             v-for="preset in ZOOM_PRESETS"
             :key="preset.value"
@@ -1076,20 +1060,6 @@ onUnmounted(() => {
             </section>
 
             <div class="bm-field">
-              <label>全局起始偏移 (Offset)</label>
-              <input
-                class="bm-input bm-input-offset"
-                type="number"
-                step="0.001"
-                :value="offset_text"
-                @input="on_offset_input"
-                @change="commit_offset"
-                @blur="commit_offset"
-                @keydown.enter="on_enter"
-              />
-            </div>
-
-            <div class="bm-field">
               <div class="bm-field-row">
                 <label>频谱对数比例</label>
                 <b>{{ spec_log_base }}</b>
@@ -1124,7 +1094,7 @@ onUnmounted(() => {
             </div>
 
             <div v-if="sorted_raw.length === 1" class="bm-hint">
-              BPM 恒定只需调起点与首段 BPM；有变速时点击「添加」分段。
+              每段使用绝对时间（ms），第一段开头也可调整；有变速时点击「添加」分段。
             </div>
 
             <div class="bm-points">
@@ -1132,12 +1102,12 @@ onUnmounted(() => {
                 v-for="(p, ix) in sorted_raw"
                 :key="p.id"
                 class="bm-point"
-                :class="{ 'is-anchor': p.beatIndex === 0 }"
+                :class="{ 'is-anchor': ix === 0 }"
               >
                 <div class="bm-point-head">
-                  <span>{{ p.beatIndex === 0 ? '起点锚点 (Offset)' : `变速段落 ${ix}` }}</span>
+                  <span>{{ ix === 0 ? '第一段 (起点)' : `变速段落 ${ix}` }}</span>
                   <button
-                    v-if="p.beatIndex !== 0"
+                    v-if="raw_points.length > 1"
                     class="bm-del"
                     title="删除段落"
                     @click="remove_point(p.id)"
@@ -1147,13 +1117,13 @@ onUnmounted(() => {
                 </div>
                 <div class="bm-point-grid">
                   <label>
-                    <span>拍索引</span>
+                    <span>时间 (ms)</span>
                     <input
                       class="bm-input"
                       type="number"
-                      :disabled="p.beatIndex === 0"
-                      :value="p.beatIndex"
-                      @change="on_beat_change(p, $event)"
+                      step="1"
+                      :value="Math.round(p.time * 1000)"
+                      @change="on_time_change(p, $event)"
                       @keydown.enter="on_enter"
                     />
                   </label>
@@ -1168,10 +1138,6 @@ onUnmounted(() => {
                       @keydown.enter="on_enter"
                     />
                   </label>
-                </div>
-                <div class="bm-point-time">
-                  <span>起始时间</span>
-                  <b>{{ (time_map.get(p.id) ?? 0).toFixed(3) }}s</b>
                 </div>
               </div>
             </div>
@@ -1268,7 +1234,7 @@ onUnmounted(() => {
         <span v-if="dirty" class="bm-dirty">timing 有改动</span>
         <span v-else class="bm-clean">与谱面 timing 一致</span>
         <a-button msg="读取谱面" @click="load_from_chart" />
-        <a-button msg="应用到谱面" @click="apply_to_chart" />
+        <a-button class="rainbow-text" msg="应用到谱面" @click="apply_to_chart" />
         <a-button msg="关闭" @click="close_modal" />
       </div>
     </template>
@@ -1637,11 +1603,6 @@ onUnmounted(() => {
   opacity: 0.8;
 }
 
-.bm-input-offset {
-  color: var(--bm-rose);
-  font-weight: 600;
-}
-
 .bm-input-bpm {
   color: var(--bm-sky);
   font-weight: 600;
@@ -1775,22 +1736,6 @@ onUnmounted(() => {
   font-size: 0.6rem;
   color: var(--bm-ink-faint);
   margin-bottom: 2px;
-}
-
-.bm-point-time {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  border-top: 1px solid rgba(36, 48, 65, 0.6);
-  margin-top: 5px;
-  padding-top: 4px;
-  font-size: 0.64rem;
-  color: var(--bm-ink-faint);
-  font-variant-numeric: tabular-nums;
-}
-
-.bm-point-time b {
-  color: var(--bm-teal);
 }
 
 .bm-tap {

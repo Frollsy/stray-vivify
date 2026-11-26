@@ -1,11 +1,12 @@
-// bm 的时间轴模型 + 与 stray/vivify 谱面 timing 的互相转换。
+// 绝对时间（秒）模型：与 chart.diff.timing 的「时间 + BPM」行为对齐。
+// beatIndex 只是派生值，用于画节拍线和节拍器，不参与编辑。
 
 import { ChartTypeV2 } from '@preload/chart-types'
 import { RawMeasurePoint, MeasurePoint } from './types'
 
+const DEFAULT_BPM = 120
 const DEFAULT_NUM = 4
 const DEFAULT_DEN = 4
-const DEFAULT_BPM = 120
 
 /** 优先用 crypto.randomUUID，老环境/非安全上下文下退回时间戳 + 随机数 */
 function make_id(): string {
@@ -16,14 +17,14 @@ function make_id(): string {
 }
 
 export function create_point(
-  beat_index: number,
+  time: number,
   bpm: number,
   num = DEFAULT_NUM,
   den = DEFAULT_DEN
 ): RawMeasurePoint {
   return {
     id: make_id(),
-    beatIndex: beat_index,
+    time,
     bpm,
     num,
     den
@@ -31,60 +32,48 @@ export function create_point(
 }
 
 /**
- * 由全局 offset 和各段的拍索引/ BPM 推出每段的绝对时间（秒）。
- *
- * 第一段永远从 offset 开始，并且拍索引强制为 0；后面每段的时间 = 上一段起点
- * + 两段拍索引差 × 上一段每拍时长。与 bm 的 recalculateTiming 等价。
+ * 按绝对时间排序，并推导每段的累积拍索引。
+ * 时间完全由用户编辑，不再由 beatIndex 反推。
  */
-export function recalculate_timing(offset: number, points: RawMeasurePoint[]): MeasurePoint[] {
-  // 输入来自用户编辑，先过滤掉会让时间变成 NaN 的坏数据
-  const safe_offset = Number.isFinite(offset) ? offset : 0
+export function derive_timing(points: RawMeasurePoint[]): MeasurePoint[] {
   const sorted = points
     .filter(
       (point) =>
-        Number.isFinite(point.beatIndex) &&
-        point.beatIndex >= 0 &&
+        Number.isFinite(point.time) &&
         Number.isFinite(point.bpm) &&
         point.bpm > 0
     )
     .map((point) => ({
       ...point,
-      beatIndex: Math.max(0, point.beatIndex),
       bpm: Math.max(1, point.bpm)
     }))
-    .sort((a, b) => a.beatIndex - b.beatIndex)
+    .sort((a, b) => a.time - b.time)
 
   if (sorted.length === 0) {
     return [
       {
         id: 'default',
-        beatIndex: 0,
+        time: 0,
         bpm: DEFAULT_BPM,
         num: DEFAULT_NUM,
         den: DEFAULT_DEN,
-        time: safe_offset
+        beatIndex: 0
       }
     ]
   }
 
-  const result: MeasurePoint[] = [
-    {
-      ...sorted[0],
-      beatIndex: 0,
-      time: safe_offset
+  const result: MeasurePoint[] = []
+  let beat = 0
+  for (let i = 0; i < sorted.length; i++) {
+    if (i > 0) {
+      const prev = sorted[i - 1]
+      beat += ((sorted[i].time - prev.time) * prev.bpm) / 60
     }
-  ]
-
-  for (let i = 1; i < sorted.length; i++) {
-    const prev = result[i - 1]
-    const curr = sorted[i]
-    const beat_diff = curr.beatIndex - prev.beatIndex
     result.push({
-      ...curr,
-      time: prev.time + beat_diff * (60 / prev.bpm)
+      ...sorted[i],
+      beatIndex: beat
     })
   }
-
   return result
 }
 
@@ -97,11 +86,11 @@ export function get_point_at_time(
     return {
       point: {
         id: 'default',
-        beatIndex: 0,
+        time: 0,
         bpm: DEFAULT_BPM,
         num: DEFAULT_NUM,
         den: DEFAULT_DEN,
-        time: 0
+        beatIndex: 0
       },
       index: 0
     }
@@ -137,70 +126,39 @@ export function get_time_at_beat_index(beat_index: number, points: MeasurePoint[
   return point.time + beat_diff * (60 / point.bpm)
 }
 
-/** 谱面 timing（毫秒、绝对时间）→ bm 的 offset + 拍索引模型 */
-export function points_from_chart(timing: ChartTypeV2.timing[]): {
-  offset: number
-  points: RawMeasurePoint[]
-} {
-  const sorted = timing
+/** 谱面 timing（毫秒、绝对时间）→ 可编辑段落（秒） */
+export function points_from_chart(timing: ChartTypeV2.timing[]): RawMeasurePoint[] {
+  return timing
     .filter((t) => Number.isFinite(t.time) && Number.isFinite(t.bpm) && t.bpm > 0)
     .toSorted((a, b) => a.time - b.time)
-
-  if (sorted.length === 0) {
-    return { offset: 0, points: [create_point(0, DEFAULT_BPM)] }
-  }
-
-  const offset = sorted[0].time / 1000
-  const points: RawMeasurePoint[] = []
-  let beat = 0
-
-  for (let i = 0; i < sorted.length; i++) {
-    if (i > 0) {
-      const prev = sorted[i - 1]
-      beat += ((sorted[i].time - prev.time) / 1000) * (prev.bpm / 60)
-    }
-    points.push({
+    .map((t) => ({
       id: make_id(),
-      // 保留小数拍；谱面里的 timing 不一定正好落在整拍上
-      beatIndex: Math.round(beat * 1e6) / 1e6,
-      bpm: sorted[i].bpm,
-      num: sorted[i].num || DEFAULT_NUM,
-      den: sorted[i].den || DEFAULT_DEN
-    })
-  }
-
-  return { offset, points }
+      time: t.time / 1000,
+      bpm: t.bpm,
+      num: t.num || DEFAULT_NUM,
+      den: t.den || DEFAULT_DEN
+    }))
 }
 
-/** bm 的 offset + 拍索引模型 → 谱面 timing。保留每段自己的拍号。 */
-export function points_to_chart(
-  offset: number,
-  points: RawMeasurePoint[]
-): ChartTypeV2.timing[] {
-  const result: ChartTypeV2.timing[] = []
-  let last_time = -Infinity
-
-  for (const point of recalculate_timing(offset, points)) {
-    const time = Math.round(point.time * 1000)
-    // 拍索引相同/倒退的段会算出同一时间甚至更早，直接丢弃，避免谱面里出现坏 timing
-    if (time <= last_time) continue
-    result.push({
-      time,
-      bpm: point.bpm,
+/** 可编辑段落（秒）→ 谱面 timing（毫秒、绝对时间） */
+export function points_to_chart(points: RawMeasurePoint[]): ChartTypeV2.timing[] {
+  const result = points
+    .filter(
+      (point) =>
+        Number.isFinite(point.time) &&
+        Number.isFinite(point.bpm) &&
+        point.bpm > 0
+    )
+    .toSorted((a, b) => a.time - b.time)
+    .map((point) => ({
+      time: Math.round(point.time * 1000),
+      bpm: Math.max(1, point.bpm),
       num: point.num || DEFAULT_NUM,
       den: point.den || DEFAULT_DEN
-    })
-    last_time = time
-  }
+    }))
 
   if (result.length === 0) {
-    result.push({
-      time: Math.round((Number.isFinite(offset) ? offset : 0) * 1000),
-      bpm: DEFAULT_BPM,
-      num: DEFAULT_NUM,
-      den: DEFAULT_DEN
-    })
+    return [{ time: 0, bpm: DEFAULT_BPM, num: DEFAULT_NUM, den: DEFAULT_DEN }]
   }
-
   return result
 }

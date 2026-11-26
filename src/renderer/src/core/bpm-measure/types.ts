@@ -7,20 +7,22 @@ export interface SpectrogramData {
   maxMagnitude: number
 }
 
-/** bm 的变速段落：以「拍」为锚点，时间由 offset 与前面各段推出来。 */
-export interface MeasurePoint {
+/** 可编辑的变速段落：绝对时间（秒）+ BPM + 拍号 */
+export interface RawMeasurePoint {
   id: string
-  /** 该段从第几拍开始（四分音符为一拍） */
-  beatIndex: number
+  /** 绝对时间，单位秒 */
+  time: number
   bpm: number
   /** 拍号，保留谱面原有的 num/den */
   num: number
   den: number
-  /** 由 recalculateTiming 算出来的绝对时间（秒） */
-  time: number
 }
 
-export type RawMeasurePoint = Omit<MeasurePoint, 'time'>
+/** 由绝对时间推导出来的段落：额外带累积拍索引，供节拍线和节拍器使用 */
+export interface MeasurePoint extends RawMeasurePoint {
+  /** 从歌曲开头累计的拍数（四分音符为一拍） */
+  beatIndex: number
+}
 
 export interface MeasureView {
   /** 每秒多少像素 */
