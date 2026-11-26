@@ -36,7 +36,7 @@ function generate(p: PatternData) {
   <div class="fn-generator">
     <div>印刷厂</div>
     <div class="gnrt-func">
-      <div>当前BPM {{ current }}</div>
+      <div>当前BPM {{ current.toPrecision(5) }}</div>
       <div>
         缩放：
         <a-select :options="aOptions" v-model="scale" />

@@ -31,7 +31,7 @@ const sr = chart.diff.sr
       <div>BPM</div>
       <div>{{ counts.min_bpm.toFixed(0) }} ~ {{ counts.max_bpm.toFixed(0) }}</div>
       <div>(Mainly</div>
-      <div>{{ counts.main_bpm }})</div>
+      <div>{{ counts.main_bpm.toPrecision(3) }})</div>
     </div>
 
     <div v-if="Storage.settings.song_stats" class="fn-counter-sr">
