@@ -623,6 +623,7 @@ export namespace storages {
       enabled: boolean
       alpha: number
       width: number
+      reverse: boolean
     }
   }
   export interface statistics {

@@ -109,6 +109,7 @@ const storage = ref<storages.storage_scheme>({
       enabled: true,
       alpha: 0.4,
       width: 75,
+      reverse: false,
     }
   },
   version: Version.val,

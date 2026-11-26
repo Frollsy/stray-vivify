@@ -685,13 +685,13 @@ function on_wheel(e: WheelEvent) {
 
   if (snap_to_time.value) {
     if (delta_x === 0 && delta_y === 0) return
-    // 固定播放头模式下，滚轮改为调节音频时间；方向跟 reverse_scroll 对齐
-    const direction = Storage.settings.reverse_scroll ? 1 : -1
+    // 固定播放头模式下，滚轮改为调节音频时间；方向跟 waveform.reverse 对齐
+    const direction = Storage.settings.waveform.reverse ? -1 : 1
     seek(current_time.value + ((delta_x + delta_y) / view.zoom) * direction)
     return
   }
 
-  const direction = Storage.settings.reverse_scroll ? 1 : -1
+  const direction = Storage.settings.waveform.reverse ? -1 : 1
   view.scrollLeft = Math.max(
     0,
     Math.min(
@@ -1234,7 +1234,11 @@ onUnmounted(() => {
         <span v-if="dirty" class="bm-dirty">timing 有改动</span>
         <span v-else class="bm-clean">与谱面 timing 一致</span>
         <a-button msg="读取谱面" @click="load_from_chart" />
-        <a-button class="rainbow-text" msg="应用到谱面" @click="apply_to_chart" />
+        <a-button
+          :class="{ 'rainbow-text': dirty }"
+          msg="应用到谱面"
+          @click="apply_to_chart"
+        />
         <a-button msg="关闭" @click="close_modal" />
       </div>
     </template>

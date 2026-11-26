@@ -119,6 +119,9 @@ onUnmounted(() => {
         <div>宽度占比</div>
         <a-number-input v-model="r.settings.waveform.width" min="0" max="100" step="1" />
         <ds>波形图占整个轨道板的多少百分比。比如填50，波形图就有轨道板一半宽。</ds>
+        <div>滚轮反转</div>
+        <a-checkbox2 v-model="r.settings.waveform.reverse" />
+        <ds>这个和编辑器是独立的。默认情况下，向下滚是时间+。</ds>
 
         <setting-header msg="防沉迷提醒" />
         <ds>我为什么要写这个？？？</ds>
