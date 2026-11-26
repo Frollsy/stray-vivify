@@ -11,6 +11,8 @@ export interface WavePeakLevel {
 }
 
 export interface WaveformData {
+  samples: Float32Array
+  sampleRate: number
   sampleCount: number
   levels: WavePeakLevel[]
 }
@@ -26,7 +28,7 @@ const cache = new WeakMap<AudioBuffer, WaveformData>()
  */
 export function get_waveform_data(buffer: AudioBuffer): WaveformData {
   const cached = cache.get(buffer)
-  if (cached) return cached
+  if (cached && cached.samples && cached.sampleRate) return cached
 
   const samples = buffer.getChannelData(0)
   const levels: WavePeakLevel[] = []
@@ -76,7 +78,12 @@ export function get_waveform_data(buffer: AudioBuffer): WaveformData {
     prev = level
   }
 
-  const data: WaveformData = { sampleCount: samples.length, levels }
+  const data: WaveformData = {
+    samples,
+    sampleRate: buffer.sampleRate,
+    sampleCount: samples.length,
+    levels
+  }
   cache.set(buffer, data)
   return data
 }

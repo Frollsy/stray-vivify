@@ -18,6 +18,7 @@ import { Chart } from '@renderer/core/chart/chart'
 import { GlobalStat } from '@renderer/core/globalStat'
 import { Skin } from '@renderer/core/misc/skin'
 import { NoteProps } from '@renderer/core/misc/note-props'
+import type { WavePeakLevel } from '@renderer/core/bpm-measure/waveform'
 import getTexture = Skin.getTexture
 import { route } from '@renderer/core/misc/route'
 
@@ -146,6 +147,132 @@ const bpm_drawer = function () {
   }
 }
 
+interface WaveformDrawerHost {
+  chart: Chart
+  sizing: { total_width: number }
+  get_y(t: number, c: number, m: number): number
+}
+
+/**
+ * 编辑器里的竖向波形层。
+ * 时间轴对应 y，振幅对应 x；只依赖 scale 和 current_time。
+ */
+export class WaveformDrawer {
+  container: Container
+  private graphics: Graphics
+  private host: WaveformDrawerHost
+  private scale = 0
+  private visible = 0
+  private anchor = 0
+  private start = 0
+  private centerX = 0
+  private halfWidth = 0
+
+  constructor(host: WaveformDrawerHost) {
+    this.host = host
+    this.container = new Container({ label: 'waveform', zIndex: 0 })
+    this.container.alpha = 0.22
+    this.graphics = new Graphics()
+    this.container.addChild(this.graphics)
+    this.resize()
+  }
+
+  resize() {
+    const width = Math.max(100, this.host.sizing.total_width - 100)
+    this.centerX = this.host.sizing.total_width / 2
+    this.halfWidth = width * 0.35
+    // 下一次 update 强制重建
+    this.scale = 0
+  }
+
+  update(current: number) {
+    const scale = mul.value
+    const visible = Math.max(500, Storage.computes.visible.value)
+    if (
+      !this.scale ||
+      scale !== this.scale ||
+      visible !== this.visible ||
+      current < this.anchor - visible / 2 ||
+      current > this.anchor + visible / 2
+    ) {
+      this.rebuild(current, scale, visible)
+    }
+    this.container.y = this.host.get_y(this.start, current, scale)
+  }
+
+  destroy() {
+    this.container.destroy({ children: true })
+  }
+
+  private rebuild(current: number, scale: number, visible: number) {
+    const waveform = this.host.chart.audio.waveform
+    const start = current - visible
+    const end = current + visible * 2
+    const rows = Math.max(1, Math.ceil((end - start) * scale))
+    const samplesPerRow = waveform.sampleRate / (scale * 1000)
+
+    let level: WavePeakLevel | null = null
+    for (const candidate of waveform.levels) {
+      if (candidate.stride <= samplesPerRow) level = candidate
+      else break
+    }
+
+    const peaks = new Float32Array(rows)
+    for (let row = 0; row < rows; row++) {
+      const time = start + row / scale
+      let sampleStart = Math.floor((time / 1000) * waveform.sampleRate)
+      let sampleEnd = Math.floor(((time + 1 / scale) / 1000) * waveform.sampleRate)
+
+      if (sampleEnd <= 0 || sampleStart >= waveform.samples.length) continue
+      if (sampleStart < 0) sampleStart = 0
+      if (sampleEnd <= sampleStart) sampleEnd = sampleStart + 1
+      if (sampleEnd > waveform.samples.length) sampleEnd = waveform.samples.length
+
+      let min = 0
+      let max = 0
+      if (level) {
+        const stride = level.stride
+        const first = Math.floor(sampleStart / stride)
+        const last = Math.floor((sampleEnd - 1) / stride)
+        min = level.min[first]
+        max = level.max[first]
+        for (let b = first + 1; b <= last; b++) {
+          const lo = level.min[b]
+          const hi = level.max[b]
+          if (lo < min) min = lo
+          if (hi > max) max = hi
+        }
+      } else {
+        min = waveform.samples[sampleStart]
+        max = min
+        for (let i = sampleStart + 1; i < sampleEnd; i++) {
+          const value = waveform.samples[i]
+          if (value < min) min = value
+          if (value > max) max = value
+        }
+      }
+
+      peaks[row] = Math.max(Math.abs(min), Math.abs(max))
+    }
+
+    this.graphics.clear()
+    this.graphics.moveTo(this.centerX, 0)
+    for (let row = 0; row < rows; row++) {
+      this.graphics.lineTo(this.centerX + peaks[row] * this.halfWidth, -row)
+    }
+    for (let row = rows - 1; row >= 0; row--) {
+      this.graphics.lineTo(this.centerX - peaks[row] * this.halfWidth, -row)
+    }
+    this.graphics.closePath()
+    this.graphics.fill('#2dd4bf')
+
+    this.scale = scale
+    this.visible = visible
+    this.anchor = current
+    this.start = start
+  }
+}
+
 export class DiffDrawer extends StopClass {
   diff: Chart_diff
   chart: Chart
@@ -156,6 +283,7 @@ export class DiffDrawer extends StopClass {
     x_expand: number
   }
   drawers: {
+    waveform: WaveformDrawer
     notes: DrawerExtension<Sprite, ChartTypeV2.note>
     ln: DrawerExtension<Sprite, ChartTypeV2.note>
     beat: DrawerExtension<Graphics, [number, number]>
@@ -260,7 +388,9 @@ export class DiffDrawer extends StopClass {
         },
         { label: 'tick' }
       )
+      const waveform_drawer = new WaveformDrawer(this)
       this.drawers = {
+        waveform: waveform_drawer,
         notes: note_drawer,
         ln: ln_drawer,
         beat: beat_drawer,
@@ -271,6 +401,7 @@ export class DiffDrawer extends StopClass {
       }
       this.drawers.bottom_bpm.init(this.sizing.total_width)
     }
+    this.app.stage.addChild(this.drawers.waveform.container)
     /* decoration line */
     this.create_decoration()
     this.app.stage.addChild(
@@ -343,6 +474,7 @@ export class DiffDrawer extends StopClass {
     const time = this.chart.audio.current_time
     const m = mul.value
     const to_note = this.diff.to_note
+    this.drawers.waveform?.update(time)
     this.drawers.notes.update((sprite, i) => {
       sprite.y = this.get_y(to_note(i).time, time, m)
     })
@@ -376,6 +508,7 @@ export class DiffDrawer extends StopClass {
 
     this.drawers.bpm_text.recreate(...this.diff.shown_timing)
     this.drawers.tick.recreate(...this.diff.shown_timing_list.ticks)
+    this.drawers.waveform?.update(this.chart.audio.current_time)
     this.drawers.bottom_bpm.update(this.diff)
   }
 
@@ -425,6 +558,8 @@ export class DiffDrawer extends StopClass {
         this.app.canvas.parentElement.style.width = `${this.sizing.total_width}px`
     this.create_decoration()
     this.setculling()
+    this.drawers.waveform?.resize()
+    this.drawers.waveform?.update(this.chart.audio.current_time)
     this.drawers.bottom_bpm.on_resize(this.sizing.total_width)
   }
 

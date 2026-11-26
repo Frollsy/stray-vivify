@@ -2,7 +2,7 @@
 // 与 Vue 组件解耦，组件只负责传入 canvas、尺寸和视图状态。
 
 import type { MeasureView } from './types'
-import { get_waveform_data, type WaveformData, type WavePeakLevel } from './waveform'
+import type { WaveformData, WavePeakLevel } from './waveform'
 
 const BITMAP_MARGIN = 256
 const BACKGROUND_COLOR = '#0b1220'
@@ -10,11 +10,9 @@ const WAVE_COLOR = '#2dd4bf'
 const CENTER_COLOR = '#1a2438'
 
 export class WaveformRenderer {
-  private readonly buffer: AudioBuffer
+  private readonly waveform: WaveformData
   private readonly samples: Float32Array
   private readonly sampleRate: number
-
-  private waveform: WaveformData | null = null
 
   private bitmap: HTMLCanvasElement | null = null
   private bitmapOrigin = 0
@@ -27,10 +25,10 @@ export class WaveformRenderer {
   private top = new Float32Array(0)
   private bottom = new Float32Array(0)
 
-  constructor(buffer: AudioBuffer) {
-    this.buffer = buffer
-    this.samples = buffer.getChannelData(0)
-    this.sampleRate = buffer.sampleRate
+  constructor(waveform: WaveformData) {
+    this.waveform = waveform
+    this.samples = waveform.samples
+    this.sampleRate = waveform.sampleRate
   }
 
   /** 浏览器可能丢弃 canvas 内容，恢复可见时调用 */
@@ -41,7 +39,6 @@ export class WaveformRenderer {
 
   destroy(): void {
     this.bitmap = null
-    this.waveform = null
     this.drawKey = ''
   }
 
@@ -138,7 +135,7 @@ export class WaveformRenderer {
     ctx.setTransform(1, 0, 0, 1, 0, 0)
     ctx.clearRect(0, 0, bitmapWidth, height)
 
-    const waveform = this.getWaveform()
+    const waveform = this.waveform
     // 每一列对应固定的全局设备像素列，与 scroll 无关
     const samplesPerDevicePixel = this.sampleRate / (zoom * dpr)
     let level: WavePeakLevel | null = null
@@ -215,10 +212,5 @@ export class WaveformRenderer {
     this.bitmapZoom = zoom
     this.bitmapDpr = dpr
     return true
-  }
-
-  private getWaveform(): WaveformData {
-    if (!this.waveform) this.waveform = get_waveform_data(this.buffer)
-    return this.waveform
   }
 }
