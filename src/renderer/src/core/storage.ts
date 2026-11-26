@@ -129,21 +129,6 @@ const computes = {
   visible: computed(() => Math.round(GlobalStat.refs.window.height.value / computes.mul.value)),
   mul_sec: computed(() => storage.value.settings.scale * 200 + 100)
 }
-
-function patch(s: storages.storage_scheme) {
-  if (s.version) {
-    if (s.version < 9.5) s.settings.auto_save = true
-    if (s.version < 9.9) {
-      // @ts-ignore
-      s.settings.song_stats = s.settings.star_rating
-    }
-    if (s.version < 12) s.settings.sprites.bar_op = 100
-    if (s.version < 13)
-      if (!s.settings.fn_tabs.right.includes(10))
-        s.settings.fn_tabs.right.splice(0, 0, 10)
-  }
-}
-
 export const Storage = {
   data: storage,
   _ref: storage,
@@ -158,7 +143,6 @@ export const Storage = {
     const data = await Invoke('get-conf')
     if (!data) return
     const parsed = JSON.parse(data) as storages.storage_scheme
-    patch(parsed)
     utils.less_assign(this.data.value, parsed)
     this.data.value.version = Version.val
     this.update_join_time()
