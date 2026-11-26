@@ -9,7 +9,7 @@ import { route } from '@renderer/core/misc/route'
 
 const chart = Chart.$current
 const diff = chart.diff
-const index = ref(parseInt(route.query.digest('timing-index', "-1")))
+const index = ref(parseInt(route.query.digest('timing-index', '-1')))
 const bpm_input = ref<HTMLInputElement>()
 const move1 = ref(false)
 const move2 = ref(false)
@@ -93,6 +93,11 @@ function open_tap() {
   modal.TapBPMModal.show({})
 }
 
+function open_bpm_measure() {
+  modal.BpmMeasureModal.show({})
+  index.value = -1
+}
+
 onUnmounted(() => chart.diff.update_timing_list())
 </script>
 
@@ -102,6 +107,7 @@ onUnmounted(() => chart.diff.update_timing_list())
       <div class="timing-list">
         <div class="timing-header">
           <div style="flex: 1">Timing List</div>
+          <a-button2 class="timing-add" msg="波形图" @click="open_bpm_measure()" />
           <a-button2 class="timing-add" msg="Tap BPM" @click="open_tap()" />
           <a-button2 class="timing-add" msg="复制timing list" @click="copy_timing_list" />
           <a-button2 class="timing-add" msg="+new Timing" @click="add_timing" />
@@ -191,6 +197,8 @@ onUnmounted(() => chart.diff.update_timing_list())
   border-bottom: 2px solid #b8dcee;
   margin-bottom: 10px;
   display: flex;
+  flex-wrap: wrap;
+  row-gap: 4px;
   justify-content: space-between;
   padding-left: 15px;
   gap: 5px;
@@ -206,11 +214,14 @@ onUnmounted(() => chart.diff.update_timing_list())
 .timing-list {
   padding: 15px;
   height: 100%;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
 }
 .timing-list-inner {
   overflow-y: auto;
-  max-height: calc(100% - 60px - 2rem);
-  height: 100%;
+  flex: 1 1 0;
+  min-height: 0;
 }
 .chart-timing-chosen {
   background: var(--button-hover);

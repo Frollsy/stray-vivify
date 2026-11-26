@@ -19,6 +19,7 @@ import { GlobalStat } from '@renderer/core/globalStat'
 import { Skin } from '@renderer/core/misc/skin'
 import { NoteProps } from '@renderer/core/misc/note-props'
 import getTexture = Skin.getTexture
+import { route } from '@renderer/core/misc/route'
 
 const mul = Storage.computes.mul
 
@@ -338,6 +339,7 @@ export class DiffDrawer extends StopClass {
   }
 
   update() {
+    if (route.tab.value != 1) return
     const time = this.chart.audio.current_time
     const m = mul.value
     const to_note = this.diff.to_note
