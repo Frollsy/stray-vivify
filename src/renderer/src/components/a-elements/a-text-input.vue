@@ -3,7 +3,7 @@ const model = defineModel()
 </script>
 
 <template>
-  <input class="a-text-input" v-model="model" spellcheck="false" type="text" />
+  <input class="a-text-input" v-model.lazy="model" spellcheck="false" type="text" />
 </template>
 
 <style>
