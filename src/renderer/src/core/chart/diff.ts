@@ -71,6 +71,47 @@ function bsearch_last_le(timing: ChartTypeV2.timing[], t: number): number {
   return ans
 }
 
+/** 首个 key(x) >= v 的下标（arr 按 key 升序） */
+function lower_bound_by<T>(arr: T[], v: number, key: (x: T) => number): number {
+  let lo = 0
+  let hi = arr.length
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    if (key(arr[mid]) < v) lo = mid + 1
+    else hi = mid
+  }
+  return lo
+}
+
+/** 首个 key(x) > v 的下标（arr 按 key 升序） */
+function upper_bound_by<T>(arr: T[], v: number, key: (x: T) => number): number {
+  let lo = 0
+  let hi = arr.length
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    if (key(arr[mid]) <= v) lo = mid + 1
+    else hi = mid
+  }
+  return lo
+}
+
+function lower_bound_number(arr: number[], v: number): number {
+  return lower_bound_by(arr, v, (x) => x)
+}
+
+function upper_bound_number(arr: number[], v: number): number {
+  return upper_bound_by(arr, v, (x) => x)
+}
+
+/** 取 [a, b] 区间内的 [time, value] 对（闭区间，返回新数组、元素复用） */
+function slice_pairs<T extends [number, number]>(arr: T[], a: number, b: number): T[] {
+  const from = lower_bound_by(arr, a, (x) => x[0])
+  const to = upper_bound_by(arr, b, (x) => x[0])
+  const out: T[] = []
+  for (let i = from; i < to; i++) out.push(arr[i])
+  return out
+}
+
 export class Chart_diff extends StopClass {
   static all: WeakSet<Chart_diff> = new WeakSet()
   chart: Chart
@@ -92,7 +133,12 @@ export class Chart_diff extends StopClass {
   diff_index: Ref<number>
   undo: (() => void)[][]
   redo: (() => void)[][]
-  shown: ChartTypeV2.note[]
+  /**
+   * 可见集的惰性缓存。0009 之后音符渲染由引擎 Scene 负责，这里只为调试/旧调用方保留，
+   * 不再每 `pooling.interval` 做一次全表 filter（27 万音符时那是 5 ms 级开销）。
+   */
+  #shown_cache: ChartTypeV2.note[] | null = null
+  #shown_key = ''
   last_update: number
   // 小节线
   bar_list: ms[]
@@ -122,6 +168,11 @@ export class Chart_diff extends StopClass {
 
   on_operating: boolean
   operating_fns: (() => void)[]
+  /**
+   * 音符集合的变更代数。渲染层（引擎 Scene）靠它判断是否需要重绑可见集：
+   * 只有真正改过音符时才 +1，避免每帧做一次 O(n) 的比对。
+   */
+  notes_version = 0
 
   sr: Ref<ChartTypeV2.SongStats>
   max_lane: Ref<number>
@@ -148,7 +199,6 @@ export class Chart_diff extends StopClass {
     })
     this.undo = []
     this.redo = []
-    this.shown = []
     this.last_update = 0
     this.bar_list = []
     this.beat_list = []
@@ -202,6 +252,7 @@ export class Chart_diff extends StopClass {
 
   set notes(v: ChartTypeV2.note[]) {
     this.diff.notes = v
+    this.notes_version++
     this.update_diff_counts()
   }
 
@@ -267,12 +318,37 @@ export class Chart_diff extends StopClass {
   }
 
   get current_density() {
-    return this.shown.filter((n) => {
-      if (n['snm'] == 1) return false
-      return 'len' in n
-        ? n.time + n.len > this.chart.audio.current_time && n.time < this.chart.audio.current_time
-        : Math.abs(this.chart.audio.current_time - n.time) < 500
-    }).length
+    const now = this.chart.audio.current_time
+    const ahead = Storage.settings.pooling.ahead
+    let count = 0
+    // 用区间查询代替「全表 filter 出可见集再筛」；长条回看 ahead 这段（与旧窗口左界一致）
+    this.for_each_in_range(now - ahead, now + 500, (n) => {
+      if ('snm' in n && n.snm == 1) return
+      if ('len' in n) {
+        if (n.time + n.len > now && n.time < now) count++
+      } else if (Math.abs(now - n.time) < 500) {
+        count++
+      }
+    })
+    return count
+  }
+
+  /** 可见集（惰性计算；按时间窗口 + 变更代数缓存） */
+  get shown(): ChartTypeV2.note[] {
+    const [t0, t1] = this.visible
+    const key = t0 + ':' + t1 + ':' + this.notes_version
+    if (this.#shown_cache !== null && this.#shown_key === key) return this.#shown_cache
+    const out: ChartTypeV2.note[] = []
+    this.for_each_in_range(t0, t1, (n) => {
+      if (this.isVisible(n, [t0, t1])) out.push(n)
+    })
+    // 左界之外仍在画面上的长条
+    this.for_each_in_range(t0 - Storage.settings.pooling.ahead, t0, (n) => {
+      if ('len' in n && n.time + n.len > t0) out.push(n)
+    })
+    this.#shown_cache = out
+    this.#shown_key = key
+    return out
   }
 
   get get_note() {
@@ -574,16 +650,27 @@ export class Chart_diff extends StopClass {
 
     this.counts.value.avg_density = this.counts.value.total / (this.chart.audio.length / 1000)
 
-    const bpms = this.timing.map((v) => v.bpm)
-    this.counts.value.min_bpm = Math.min(...bpms)
-    this.counts.value.max_bpm = Math.max(...bpms)
-
-    const bpm_length = this.timing.map(
-      (v) => [this.timing_end_time(v, this.timing, this.chart.audio.length), v] as const
-    )
-    const max_length = Math.max(...bpm_length.map((v) => v[0]))
-    const max_timing = bpm_length.find((v) => v[0] == max_length)
-    this.counts.value.main_bpm = max_timing?.[1].bpm ?? 0
+    // 原来：先 map 出 bpms 再 Math.min(...) 展开，再 map 出 [end, timing] 对，
+    // 其中 timing_end_time 内部又做了一次 findIndex —— O(t²) 且大数组展开有爆栈风险。
+    // 单次遍历即可，语义保持不变（main_bpm 取「结束时间最晚」的那一段）。
+    const timing = this.timing
+    let min_bpm = Infinity
+    let max_bpm = -Infinity
+    let main_bpm = 0
+    let main_end = -Infinity
+    for (let i = 0; i < timing.length; i++) {
+      const bpm = timing[i].bpm
+      if (bpm < min_bpm) min_bpm = bpm
+      if (bpm > max_bpm) max_bpm = bpm
+      const end = i + 1 < timing.length ? timing[i + 1].time : this.chart.audio.length
+      if (end > main_end) {
+        main_end = end
+        main_bpm = bpm
+      }
+    }
+    this.counts.value.min_bpm = timing.length ? min_bpm : 0
+    this.counts.value.max_bpm = timing.length ? max_bpm : 0
+    this.counts.value.main_bpm = timing.length ? main_bpm : 0
   }
 
   set_diff(v: ChartTypeV2.diff) {
@@ -617,7 +704,6 @@ export class Chart_diff extends StopClass {
   }
 
   remove_note_with_undo(...v: ChartTypeV2.note[] | number[]) {
-    const undo: (() => void)[] = []
     const r: boolean[] = []
     const notes: ChartTypeV2.note[] = []
     v.forEach((ele: ChartTypeV2.note | number) => {
@@ -629,12 +715,18 @@ export class Chart_diff extends StopClass {
     })
     for (const ele of notes) {
       r.push(this.remove_note(ele))
-      undo.push(() => {
-        this.undo_add(ele)
-      })
     }
     this.push_undo(() => {
-      undo.forEach((v) => v())
+      // 1.3.0 这里原本调用 this.undo_add(ele)，而 undo_add 的语义是「删除」，
+      // 于是撤销一次删除什么都不会发生（音符凭空消失）。这里恢复成「加回去」，
+      // 并把 redo 方向按组登记，避免 20 个音符产生 20 条独立 redo。
+      const restored: ChartTypeV2.note[] = []
+      for (const ele of notes) {
+        if (this.add_note(ele)) restored.push(ele)
+      }
+      this.push_redo(() => {
+        this.remove_note_with_undo(...restored)
+      })
     })
     this.fuck_shown(this.chart.audio.current_time, true)
     return r.every((a) => a)
@@ -724,13 +816,8 @@ export class Chart_diff extends StopClass {
   fuck_shown(t: number, force = false) {
     if (force ? false : Math.abs(t - this.last_update) < Storage.settings.pooling.interval) return
     FrameRate.fuck_shown.start()
-    const visible = [
-      t - Storage.settings.pooling.ahead,
-      t + Storage.computes.visible.value + Storage.settings.pooling.ahead
-    ] as [number, number]
-    this.shown = this.notes.filter((n) => {
-      return this.isVisible(n, visible)
-    })
+    // 不再在这里做全表 filter：可见集由引擎 Scene 维护，diff.shown 改为惰性 getter。
+    // 这里只负责「窗口变了」这件事的通知，以及网格线列表的刷新。
     this.last_update = t
     FrameRate.fuck_shown.end()
     this.update_t(this.visible)
@@ -739,17 +826,28 @@ export class Chart_diff extends StopClass {
 
   update_t(visible: [number, number]) {
     const is_circle = Storage.settings.record_field.show_circles
+    // 下面四个列表都按时间升序，用二分切片代替「整曲 filter」：
+    // 输出逐值不变，但代价从 O(全部线数) 降到 O(log n + 窗口内线数)。
+    // 27 万音符的谱面上，ticks 长度可以到几万条，整曲 filter 是每 500ms 一次的重活。
+    const tick_visible: [number, number] = is_circle
+      ? [visible[0], visible[1] + 3000]
+      : visible
+
+    const bar_from = lower_bound_number(this.bar_list, visible[0])
+    const bar_to = upper_bound_number(this.bar_list, visible[1])
+    const bar_list: [ms, number][] = []
+    for (let i = bar_from; i < bar_to; i++) bar_list.push([this.bar_list[i], i])
+
+    const sec_from = lower_bound_number(this.section_list, visible[0])
+    const sec_to = upper_bound_number(this.section_list, visible[1])
+    const section_list: [ms, number][] = []
+    for (let i = sec_from; i < sec_to; i++) section_list.push([this.section_list[i], i])
+
     this.shown_timing_list = {
-      bar_list: this.bar_list
-        .map((x, ix) => [x, ix] as [number, number])
-        .filter((x) => utils.between(x[0], visible)),
-      beat_list: this.beat_list.filter((x) => utils.between(x[0], visible)),
-      ticks: this.ticks.filter((x) =>
-        utils.between(x[0], is_circle ? [visible[0], visible[1] + 3000] : visible)
-      ),
-      section_list: this.section_list
-        .map((x, dx) => [x, dx] as [number, number])
-        .filter((x) => utils.between(x[0], visible))
+      bar_list,
+      beat_list: slice_pairs(this.beat_list, visible[0], visible[1]),
+      ticks: slice_pairs(this.ticks, tick_visible[0], tick_visible[1]),
+      section_list
     }
     this.shown_timing = this.timing.filter((x) => utils.between(x.time, visible))
   }
@@ -1054,6 +1152,7 @@ export class Chart_diff extends StopClass {
       return false
     }
     this.notes.splice(index, 1)
+    this.notes_version++
     return true
   }
 
@@ -1064,44 +1163,102 @@ export class Chart_diff extends StopClass {
    */
   private add_note(note: ChartTypeV2.note): boolean {
     note.time = Math.floor(note.time)
-    if (this.notes.find((x) => utils.is_equal(x, note))) return false
+    // 查重只在「同一 time」的邻域内做深比较：time 相等是 is_equal 成立的必要条件，
+    // 因此 O(n) 全表深比较可以降为 O(log n + k)（k = 同 time 的音符数）
+    if (this.findNote(note) !== -1) return false
 
     fix_note(note)
 
-    const nearest = this.shown.find((x) => Math.abs(x.time - note.time) <= Storage.settings.nearest)
-    if (nearest) {
-      note.time = nearest.time
+    // 吸附到 ±nearest ms 内已存在的音符（区间查询，不再依赖可见集）
+    const snap_range = Storage.settings.nearest
+    if (snap_range > 0) {
+      let snapped: number | null = null
+      this.for_each_in_range(note.time - snap_range, note.time + snap_range, (x) => {
+        if (snapped === null) snapped = x.time
+      })
+      if (snapped !== null) note.time = snapped
     }
 
-    const pos = this.binarySearchTimePosition(note.time)
+    // 用 upperBound 而不是 binarySearch：同 time 的新音符稳定追加在既有音符之后
+    const pos = this.upperBoundTime(note.time)
     this.notes.splice(pos, 0, note)
+    this.notes_version++
     return true
   }
 
-  /**
-   * 使用二分查找确定 note 应该插入的位置
-   * @param time note的时间
-   * @returns 插入索引
-   */
-  private binarySearchTimePosition(time: number): number {
-    let start = 0
-    let end = this.notes.length - 1
-
-    while (start <= end) {
-      const mid = Math.floor((start + end) / 2)
-      if (this.notes[mid].time === time) {
-        return mid
-      } else if (this.notes[mid].time < time) {
-        start = mid + 1
-      } else {
-        end = mid - 1
-      }
+  /** 首个 time >= 目标时间的位置 */
+  private lowerBoundTime(time: number): number {
+    const notes = this.notes
+    let lo = 0
+    let hi = notes.length
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1
+      if (notes[mid].time < time) lo = mid + 1
+      else hi = mid
     }
+    return lo
+  }
 
-    return start
+  /** 首个 time > 目标时间的位置 */
+  private upperBoundTime(time: number): number {
+    const notes = this.notes
+    let lo = 0
+    let hi = notes.length
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1
+      if (notes[mid].time <= time) lo = mid + 1
+      else hi = mid
+    }
+    return lo
+  }
+
+  /** 遍历 [t0, t1] 内的音符（notes 按 time 有序，二分定位，O(log n + k)） */
+  for_each_in_range(t0: number, t1: number, fn: (n: ChartTypeV2.note) => void): void {
+    const notes = this.notes
+    if (notes.length === 0) return
+    let i = this.lowerBoundTime(Math.min(t0, t1))
+    const end = Math.max(t0, t1)
+    for (; i < notes.length; i++) {
+      const n = notes[i]
+      if (n.time > end) break
+      fn(n)
+    }
+  }
+
+  /** [t0, t1] 内的音符数 */
+  count_in_range(t0: number, t1: number): number {
+    let n = 0
+    this.for_each_in_range(t0, t1, () => {
+      n++
+    })
+    return n
+  }
+
+  /** [t0, t1] 内是否存在满足条件的音符（命中即停） */
+  has_in_range(
+    t0: number,
+    t1: number,
+    pred?: (n: ChartTypeV2.note) => boolean
+  ): boolean {
+    const notes = this.notes
+    if (notes.length === 0) return false
+    const a = Math.min(t0, t1)
+    const b = Math.max(t0, t1)
+    for (let i = this.lowerBoundTime(a); i < notes.length; i++) {
+      const n = notes[i]
+      if (n.time > b) return false
+      if (!pred || pred(n)) return true
+    }
+    return false
   }
 
   private findNote(n: ChartTypeV2.note): number {
-    return this.notes.findIndex((x) => utils.is_equal(n, x))
+    const notes = this.notes
+    for (let i = this.lowerBoundTime(n.time); i < notes.length; i++) {
+      const candidate = notes[i]
+      if (candidate.time !== n.time) break
+      if (utils.is_equal(n, candidate)) return i
+    }
+    return -1
   }
 }

@@ -5,6 +5,7 @@ import '@renderer/styles.css'
 import { createModal } from '@kolirt/vue-modal'
 import { ShortCuts } from '@renderer/core/misc/shortcut'
 import { Invoke, load_ipc_handlers } from '@renderer/core/ipc'
+import { get_window_max_state } from '@renderer/core/platform'
 import { Storage, Version } from '@renderer/core/storage'
 import { GlobalStat } from '@renderer/core/globalStat'
 import { Chart } from '@renderer/core/chart/chart'
@@ -96,14 +97,18 @@ async function main() {
       Chart.current?.diff.update_density_path(true)
     })
     Intervals.on(1000, () => {
-      Chart.current?.diff.update_diff_counts()
       Storage.update_used_time()
 
-      GlobalStat.refs.window.height.value = window.innerHeight
+      // 高度由 DiffDrawer.set_height() 按画布容器实测值维护（不再用窗口高度，
+      // 否则每秒一次会把这个值覆盖回窗口高度，导致预取窗口比画布大）
       GlobalStat.refs.window.width.value = window.innerWidth
-      window.electron.ipcRenderer.invoke('window-max-state').then((r) => {
+      get_window_max_state().then((r) => {
         GlobalStat.window_max_state.value = r
       })
+    })
+    // 统计计数是全表遍历，且没人盯着 1Hz 的计数变化：降到 3s 一次
+    Intervals.on(3000, () => {
+      Chart.current?.diff.update_diff_counts()
     })
     Preinit.Stages.intervals = true
   })

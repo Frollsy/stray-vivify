@@ -9,6 +9,7 @@ import { GlobalStat } from '@renderer/core/globalStat'
 import { Storage } from '@renderer/core/storage'
 import { modal } from '@renderer/core/misc/modal'
 import { Invoke } from '@renderer/core/ipc'
+import { asset } from '@renderer/core/platform'
 import { utils } from '@renderer/core/utils'
 import { FrameRate } from '@renderer/core/misc/frame-rates'
 import { EventHub, StopClass } from '@renderer/core/misc/eventhub'
@@ -246,7 +247,7 @@ export class Chart extends StopClass {
   }
 
   static async fetch_blob(id: string) {
-    const r = await fetch('stray:/__song__/' + id)
+    const r = await fetch(asset('stray:/__song__/' + id))
     if (r.ok) return await r.blob()
     throw new Error('what fetch failed')
   }

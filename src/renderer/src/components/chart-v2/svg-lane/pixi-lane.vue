@@ -1,6 +1,6 @@
 <script lang="ts" setup>
 import { Chart } from '@renderer/core/chart/chart'
-import { onMounted, useTemplateRef } from 'vue'
+import { onMounted, onUnmounted, useTemplateRef } from 'vue'
 import { DiffDrawer } from '@renderer/core/chart/drawer'
 import { Storage } from '@renderer/core/storage'
 import { EventHub } from '@renderer/core/misc/eventhub'
@@ -23,12 +23,19 @@ const diff = diff_index == -1 ? chart.diff : Chart_diff.useCreateDiff(chart, dif
 const container = useTemplateRef<HTMLDivElement>('pixi-container')
 const width = diff.max_lane.value * lane_width + x_expand + 2 * 50
 const drawer = new DiffDrawer(diff, { lane_width, total_width: width, x_expand })
+let stop_observe: (() => void) | null = null
 onMounted(() => {
   drawer.init({ width: width }).then(() => {
     container.value?.appendChild(drawer.app.canvas)
+    // 画布高度跟随容器（README: 画布比窗口矮，旧的 window.innerHeight 会导致顶部被裁）
+    if (container.value) stop_observe = drawer.observe(container.value)
     diff.force_fuck()
     EventHub.dispatch('audio-time-update')
   })
+})
+onUnmounted(() => {
+  stop_observe?.()
+  stop_observe = null
 })
 function fuck_wheel(e: WheelEvent) {
   if (route.tab.value != 1) return

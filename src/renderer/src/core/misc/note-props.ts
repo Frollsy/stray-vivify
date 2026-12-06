@@ -1,9 +1,10 @@
 import { ChartTypeV2 } from '@preload/chart-types'
+import { asset } from '@renderer/core/platform'
 
 export namespace NoteProps {
   const note_style = 'stray:/__skin__'
   export function getSrc(note: ChartTypeV2.note, max = 4): string {
-    return note_style + '/' + base_src(note, max)
+    return asset(note_style + '/' + base_src(note, max))
   }
   export function base_src(note: ChartTypeV2.note, max = 4): string {
     if (note.width == 0) return ''
@@ -27,7 +28,7 @@ export namespace NoteProps {
   }
 
   export function borderSrc(note: ChartTypeV2.note, max = 4): string {
-    return note_style + '/' + base_border_src(note, max)
+    return asset(note_style + '/' + base_border_src(note, max))
   }
   export function base_border_src(note: ChartTypeV2.note, max = 4): string {
     if (note.width == 0) return ''

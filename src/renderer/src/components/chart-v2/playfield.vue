@@ -1,4 +1,5 @@
 <script lang="ts" setup>
+import { asset } from '@renderer/core/platform'
 import { Chart } from '@renderer/core/chart/chart'
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { utils } from '@renderer/core/utils'
@@ -55,9 +56,9 @@ const current_time = chart.audio.refs.current_ms
 const length = chart.audio.length
 const current_timing = chart.diff.current_timing
 
-const img_src = ref(`stray:///__sprite__/${chart.id}`)
+const img_src = ref(asset(`stray:///__sprite__/${chart.id}`))
 const no_img = ref(false)
-const bg_src = ref(`stray:///__bg__/${chart.id}`)
+const bg_src = ref(asset(`stray:///__bg__/${chart.id}`))
 const bg_error = ref(0)
 
 function wait_until_space() {

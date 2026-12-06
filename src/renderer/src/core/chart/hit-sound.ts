@@ -5,6 +5,7 @@ import { utils } from '@renderer/core/utils'
 import { notify } from '@renderer/core/misc/notify'
 import { GlobalStat } from '@renderer/core/globalStat'
 import { sectionTap } from '@renderer/core/misc/section-tap'
+import { asset } from '@renderer/core/platform'
 
 const audioContext = GlobalStat.audioContext
 export class HitSoundSystem {
@@ -23,10 +24,6 @@ export class HitSoundSystem {
     this.initWebAudio()
     this.last_trigger = -Infinity
   }
-  get shown() {
-    return this.chart.diff.shown
-  }
-
   get enabled() {
     return Storage.settings.hit_sound
   }
@@ -52,12 +49,12 @@ export class HitSoundSystem {
 
     // Find note in current time window
     // or if sectionTap is enabled, find section in current time window
+    // 区间查询代替「遍历可见集」：可见集不再每帧重建，而且这里只需要判断「有没有」
     const hitNote = sectionTap.enabled
       ? this.chart.diff.section_list.some((x) => {
           return utils.between(x, [last, current])
         })
-      : this.shown.some((x) => {
-          if (!utils.between(x.time, [last, current])) return false
+      : this.chart.diff.has_in_range(last, current, (x) => {
           if ('snm' in x) return x.snm != 1
           return true
         })
@@ -126,7 +123,7 @@ export class HitSoundSystem {
       )
       this.gainNode.connect(audioContext.destination)
 
-      const response = await fetch('stray:/__hit__/')
+      const response = await fetch(asset('stray:/__hit__/'))
       if (!response.ok) {
         this.hit_error = true
         return console.error('Hitsound unfound')

@@ -32,14 +32,20 @@ export function aiMod(diff: ChartTypeV2.diff): [number, string][] {
 
   if (!normals.length && !holds.length) return []
 
-  // 时间跨度
-  const times = [
-    ...normals.map((n) => n.note.time),
-    ...holds.map((h) => h.note.time),
-    ...holds.map((h) => h.note.time + h.note.len)
-  ]
-  const minT = Math.min(...times)
-  const maxT = Math.max(...times)
+  // 时间跨度：不能用 Math.min(...times) —— 音符上万时展开参数会直接
+  // RangeError: Maximum call stack size exceeded（hal30000 的 27 万音符必崩）
+  let minT = Infinity
+  let maxT = -Infinity
+  const scan = (t: number) => {
+    if (t < minT) minT = t
+    if (t > maxT) maxT = t
+  }
+  for (let i = 0; i < normals.length; i++) scan(normals[i].note.time)
+  for (let i = 0; i < holds.length; i++) {
+    scan(holds[i].note.time)
+    scan(holds[i].note.time + holds[i].note.len)
+  }
+  if (!Number.isFinite(minT) || !Number.isFinite(maxT)) return []
 
   // 分段参数
   const SEG = 2000 // 窗口长度

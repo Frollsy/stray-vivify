@@ -75,9 +75,12 @@ const storage = ref<storages.storage_scheme>({
     hit_volume: 100,
     music_volume: 100,
     note_alpha: 100,
+    // ahead：可见区之外额外渲染的时间(ms)；interval：时间轴前进多少 ms 才重建可见集。
+    // 原来 5000/2000 意味着约 10.5 秒的谱面常驻为精灵对象，每 2 秒一次大批量销毁/新建。
+    // 改成 1500/500：常驻量降到约 1/3，且每次滑窗只进出 500ms 的分量（抖动更小更均匀）。
     pooling: {
-      ahead: 5000,
-      interval: 2000
+      ahead: 1500,
+      interval: 500
     },
     auto_save: true,
     exporter: {
@@ -145,6 +148,14 @@ export const Storage = {
     const parsed = JSON.parse(data) as storages.storage_scheme
     utils.less_assign(this.data.value, parsed)
     this.data.value.version = Version.val
+    // pooling 的上界会被持久化，改默认值对存量安装无效，所以在加载时收敛一次。
+    // 超过这两个量级意味着「约 10 秒谱面常驻为精灵」，不可能是手动调出来的意图；
+    // 判定条件单调、幂等，每次加载都安全。
+    const pooling = this.data.value.settings.pooling
+    if (pooling) {
+      if (!(pooling.ahead > 0) || pooling.ahead > 2500) pooling.ahead = 1500
+      if (!(pooling.interval > 0) || pooling.interval > 1000) pooling.interval = 500
+    }
     this.update_join_time()
     return parsed.version
   },

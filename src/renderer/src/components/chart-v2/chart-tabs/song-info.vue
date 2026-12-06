@@ -1,4 +1,5 @@
 <script lang="ts" setup>
+import { asset } from '@renderer/core/platform'
 import SongInfoSingle from '@renderer/components/chart-v2/chart-tabs/small/song-info-single.vue'
 import ASelect from '@renderer/components/a-elements/a-select.vue'
 import AButton2 from '@renderer/components/a-elements/a-button2.vue'
@@ -18,7 +19,7 @@ const options = () =>
     return { val: v, display: x.meta.diff1 + ' - ' + x.meta.diff2 }
   })
 const dix = chart.diff.diff_index
-const src = `stray:///__sprite__/${chart.id}`
+const src = asset(`stray:///__sprite__/${chart.id}`)
 /*const src2 = `stray:///__bg__/${chart.id}`
 const img2_show = chart.bg_err*/
 const img_show = chart.sprite_err

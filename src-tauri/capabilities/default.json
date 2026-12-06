@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "stray/vivify 默认能力：只用 core 与自定义命令，不开任何插件权限",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

@@ -299,12 +299,12 @@ class Pending {
   }
 
   update_dragging_visible() {
-    const x = this.dragging
-      ? (g: Sprite, note: ChartTypeV2.note) => (g.visible = !this.dragging_notes.includes(note))
-      : (g: Sprite) => (g.visible = true)
-
-    this.diff_drawer.drawers.notes.update(x)
-    this.diff_drawer.drawers.ln.update(x)
+    // 拖拽中的音符由 Pending 自己的抽屉绘制，这里把原精灵临时隐藏
+    this.diff_drawer.for_each_note((pair, note) => {
+      const hide = this.dragging && this.dragging_notes.includes(note)
+      pair.head.visible = !hide
+      if (pair.tail) pair.tail.visible = !hide
+    })
   }
 
   bind_clipboard() {
@@ -530,8 +530,14 @@ export function editable_note_drawer(this: DiffDrawer, chart: Chart) {
   }
 
   const to_note = chart.diff.to_note
-  function _handle(sprite: Sprite, note: ChartTypeV2.note) {
+  type SpriteWithNote = Sprite & { __sv_note?: ChartTypeV2.note | null; __sv_bound?: boolean }
+  const note_of = (sprite: Sprite): ChartTypeV2.note | null =>
+    (sprite as SpriteWithNote).__sv_note ?? null
+
+  function _handle(sprite: Sprite) {
     sprite.on('click', (ev) => {
+      const note = note_of(sprite)
+      if (!note) return
       if (ev.ctrlKey) {
         change_select(note)
         ev.stopPropagation()
@@ -543,8 +549,13 @@ export function editable_note_drawer(this: DiffDrawer, chart: Chart) {
       if (!ev.ctrlKey && !ev.altKey) pending.pre_drag_start()
       ev.stopPropagation()
     })
-    sprite.on('rightclick', () => del_note(note))
+    sprite.on('rightclick', () => {
+      const note = note_of(sprite)
+      if (note) del_note(note)
+    })
     sprite.on('mousemove', () => {
+      const note = note_of(sprite)
+      if (!note) return
       // show() at pixi-editor.vue
       if (pending.pre_drag) shadow.drawer.remove()
       pending.drag_start(note)
@@ -554,25 +565,18 @@ export function editable_note_drawer(this: DiffDrawer, chart: Chart) {
     })
     sprite.eventMode = 'static'
   }
-  const note_drawer = new DrawerExtension(
-    (note: ChartTypeV2.note) => {
-      const sprite = NoteDrawer.createNote.apply(this, [note])
-      if (!sprite) return null
-      _handle(sprite, note)
-      return sprite
-    },
-    { label: 'editor-note', zIndex: 10 }
-  )
-  const ln_drawer = new DrawerExtension(
-    (note: ChartTypeV2.note) => {
-      const border = NoteDrawer.createLn.apply(this, [note])
-      if (!border) return null
-      _handle(border, note)
-      border.eventMode = 'static'
-      return border
-    },
-    { label: 'editor-ln', zIndex: 9, cullable: false }
-  )
+
+  /** 精灵被池化复用，事件只绑一次；音符对象每次 reset 时写到 sprite.__sv_note 上 */
+  const bind_sprite = (sprite: Sprite) => {
+    const s = sprite as SpriteWithNote
+    if (s.__sv_bound) return
+    s.__sv_bound = true
+    _handle(sprite)
+  }
+  this.set_note_hook((pair) => {
+    bind_sprite(pair.head)
+    if (pair.tail) bind_sprite(pair.tail)
+  })
   const shadow = new Shadow(this)
   const pending = new Pending(this, chart)
   const select = new Select(this)
@@ -582,9 +586,6 @@ export function editable_note_drawer(this: DiffDrawer, chart: Chart) {
       shadow.update()
     })
     this.add_on('fuck-shown', () => {
-      const v = diff.shown
-      note_drawer.recreate(...v)
-      ln_drawer.recreate(...v)
       shadow.update()
       this.update()
     })
@@ -672,8 +673,6 @@ export function editable_note_drawer(this: DiffDrawer, chart: Chart) {
     })
   }
   return {
-    note_drawer,
-    ln_drawer,
     shadow,
     pending: pending,
     listen_handle,

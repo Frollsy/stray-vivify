@@ -1,4 +1,5 @@
 <script lang="ts" setup>
+import { asset } from '@renderer/core/platform'
 import { computed, ref } from 'vue'
 import { Chart } from '@renderer/core/chart/chart'
 import { Storage } from '@renderer/core/storage'
@@ -61,7 +62,7 @@ const inf_base = max_height + 50
 const svg_height = inf_height + 10 + max_height
 
 const img_able = ref(true)
-const src = `stray:/__sprite__/${chart.id}`
+const src = asset(`stray:/__sprite__/${chart.id}`)
 
 const src_of = (n) => NoteProps.getSrc(n, max_lane)
 const src_of_len = (n) => NoteProps.borderSrc(n, max_lane)

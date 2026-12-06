@@ -16,3 +16,7 @@ external/*
 PROJECT.md
 *~
 *.tsbuildinfo
+
+# Tauri
+src-tauri/target
+src-tauri/gen/schemas

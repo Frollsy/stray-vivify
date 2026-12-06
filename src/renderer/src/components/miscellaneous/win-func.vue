@@ -1,15 +1,15 @@
 <script lang="ts" setup>
 import { GlobalStat } from '@renderer/core/globalStat'
+import { platform } from '@renderer/core/platform'
 
-const ipcRenderer = window.electron.ipcRenderer
 const isMax = GlobalStat.window_max_state
 
 function min() {
-  ipcRenderer.send('window-min')
+  platform.send('window-min')
   GlobalStat.update_window_max_state()
 }
 function max() {
-  ipcRenderer.send('window-max')
+  platform.send('window-max')
   GlobalStat.update_window_max_state()
 }
 function close() {

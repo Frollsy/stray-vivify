@@ -22,6 +22,14 @@ function sign_of(x: number) {
   return '-'
 }
 
+/**
+ * 判定粒子的 DOM 节点池。
+ * 旧实现每次判定都 createElementNS 一个新 rect 并挂 setTimeout 删除：
+ * 高密段一秒上百个节点进出 DOM 树，svg 的样式重算跟着抖。
+ */
+const particle_pool: SVGRectElement[] = []
+const PARTICLE_POOL_MAX = 64
+
 export class Chart_playfield extends StopClass {
   judgements: ChartTypeV2.note_judgement[]
   combo_max: number
@@ -461,8 +469,8 @@ export class Chart_playfield extends StopClass {
     if (container == null) return
     const lane_width = Storage.settings.lane_width
     const color = judgement_color[lvl.replace(/[+\-]/, '')]
-    const particle = document.createElementNS('http://www.w3.org/2000/svg', 'rect')
-    particle.id = Math.floor(Math.random() * 1000).toFixed(0)
+    const particle =
+      particle_pool.pop() ?? document.createElementNS('http://www.w3.org/2000/svg', 'rect')
     particle.x.baseVal.value = lane_width * lane + 56
     particle.y.baseVal.value = window.screen.height - 115
     particle.width.baseVal.value = lane_width * width
@@ -474,6 +482,7 @@ export class Chart_playfield extends StopClass {
     container.append(particle)
     setTimeout(() => {
       particle.remove()
+      if (particle_pool.length < PARTICLE_POOL_MAX) particle_pool.push(particle)
     }, 160)
   }
 }

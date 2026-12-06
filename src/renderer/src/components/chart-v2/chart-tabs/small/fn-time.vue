@@ -3,22 +3,36 @@ import ARange from '@renderer/components/a-elements/a-range.vue'
 import { Chart } from '@renderer/core/chart/chart'
 import { utils } from '@renderer/core/utils'
 import { Storage } from '@renderer/core/storage'
-import { computed } from 'vue'
+import { computed, onUnmounted, ref } from 'vue'
 
 const chart = Chart.$current
 const { current_ms, writable_play_rate, play_rate, writable_current_second } = chart.audio.refs
 const show_beat_time = computed(
   () => Storage.settings.beat_fn_time || Storage.settings.bar_or_section
 )
+
+// current_ms 每帧都会被 audio.update() 写入，直接绑到模板意味着 60Hz 的 VDOM 差分，
+// 且 get_beat_string 内部要做 timing 的 findLast 与 section_list 的 findLastIndex。
+// 面板文字按 100ms 采样即可，手感无差别。
+const display_ms = ref(current_ms.value)
+const display_beat = ref(chart.diff.get_beat_string(current_ms.value))
+const display_timer = Number(
+  setInterval(() => {
+    if (display_ms.value === current_ms.value) return
+    display_ms.value = current_ms.value
+    if (show_beat_time.value) display_beat.value = chart.diff.get_beat_string(current_ms.value)
+  }, 100)
+)
+onUnmounted(() => clearInterval(display_timer))
 </script>
 <template>
   <div class="fn-time">
     <label>
-      <span class="fn-time-str1">{{ utils.toTimeStr(current_ms / 1000) }}</span>
+      <span class="fn-time-str1">{{ utils.toTimeStr(display_ms / 1000) }}</span>
       <span class="fn-time-str2"> /{{ utils.toTimeStr(chart.audio.length / 1000) }} </span>
       <template v-if="show_beat_time">
         <br />
-        <span class="fn-time-str1">{{ chart.diff.get_beat_string(current_ms) }}</span>
+        <span class="fn-time-str1">{{ display_beat }}</span>
         <span class="fn-time-str2"> /{{ chart.diff.section_list.length - 1 }} </span>
       </template>
     </label>

@@ -1,5 +1,6 @@
 import { modal } from '@renderer/core/misc/modal'
 import { utils } from '@renderer/core/utils'
+import { asset } from '@renderer/core/platform'
 import { Assets, Texture } from 'pixi.js'
 // import { Assets, Texture } from 'pixi.js'
 
@@ -36,7 +37,7 @@ export namespace Skin {
     let is_missing = false
     for (const key of utils.keyof(status)) {
       try {
-        status[key] = (await Assets.load(`stray:/__skin__/${key}`)) as Texture
+        status[key] = (await Assets.load(asset(`stray:/__skin__/${key}`))) as Texture
       } catch (e) {
         is_missing = true
       }
@@ -61,12 +62,12 @@ export namespace Skin {
 
   export async function load_css() {
     try {
-      const r = await fetch('stray:/__skin__/skin.css')
+      const r = await fetch(asset('stray:/__skin__/skin.css'))
       if (!r.ok) throw new Error('no css')
 
       const link = document.createElement('link')
       link.rel = 'stylesheet'
-      link.href = 'stray:/__skin__/skin.css'
+      link.href = asset('stray:/__skin__/skin.css')
       document.head.appendChild(link);
     } catch (e) {
       console.log("skin.css not found")

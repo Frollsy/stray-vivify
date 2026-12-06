@@ -1,4 +1,5 @@
 <script lang="ts" setup>
+import { asset } from '@renderer/core/platform'
 import { computed, ref, watch } from 'vue'
 import ATextInput from '@renderer/components/a-elements/a-text-input.vue'
 import { Invoke } from '@renderer/core/ipc'
@@ -243,7 +244,7 @@ function random_tip() {
               <div class="chart-unit-composer">{{ chart.composer }}</div>
               <div class="chart-unit-id">id: {{ chart.id }}</div>
             </div>
-            <a-img :src="`stray:///__sprite__/${chart.id}`" class="chart-unit-bg">
+            <a-img :src="asset(`stray:///__sprite__/${chart.id}`)" class="chart-unit-bg">
               <img alt="???" class="chart-unit-bg" src="/song.jpg" style="opacity: 0.3" />
             </a-img>
             <transition>

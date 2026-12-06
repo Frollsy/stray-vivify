@@ -5,10 +5,10 @@ import './loading.css'
 import AButton2 from '@renderer/components/a-elements/a-button2.vue'
 import { Invoke } from '@renderer/core/ipc'
 import { route } from '@renderer/core/misc/route'
+import { platform } from '@renderer/core/platform'
 
 const stages = Preinit.Stages
 const finished = Preinit.finished
-const ipcRenderer = window.electron.ipcRenderer
 </script>
 
 <template>
@@ -34,8 +34,8 @@ const ipcRenderer = window.electron.ipcRenderer
         <div>{{ stages.check_skin }}</div>
       </div>
       <div class="win-func">
-        <div @click="ipcRenderer.send('window-min')">0</div>
-        <div @click="ipcRenderer.send('window-max')">1</div>
+      <div @click="platform.send('window-min')">0</div>
+      <div @click="platform.send('window-max')">1</div>
         <div class="header-close" @click="GlobalStat.close_app()">r</div>
       </div>
       <div>如果在某个阶段一直卡住说明大概率是出bug了。请检查控制台。</div>

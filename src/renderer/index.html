@@ -7,8 +7,10 @@
   <meta
     content="default-src 'self' data:;
       script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline';
-       img-src 'self' stray: blob: data:; media-src 'self' blob: stray:;
-       worker-src 'self' blob:"
+       img-src 'self' stray: blob: data: http://127.0.0.1:37653;
+       media-src 'self' blob: stray: http://127.0.0.1:37653;
+       connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:37653;
+       worker-src 'self' blob:; font-src 'self' data:"
     http-equiv="Content-Security-Policy"
   />
 </head>
