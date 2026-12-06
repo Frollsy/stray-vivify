@@ -40,6 +40,8 @@ pub fn run() {
                 let _ = w.set_focus();
             }
         }))
+        // 文件选择对话框（导入用；只在 Rust 侧调用，不需要给前端开权限）
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             // 资源服务：贴图/音频/封面走 127.0.0.1 回环（见 protocol.rs 的说明）
             protocol::start_server(data_root(app.handle()));
@@ -64,6 +66,14 @@ pub fn run() {
             commands::backup_chart,
             commands::save_chart,
             commands::update_chart_data,
+            commands::ask_song,
+            commands::import_song,
+            commands::detect_chart_pack,
+            commands::import_zip,
+            commands::import_vsp,
+            commands::import_osz,
+            commands::import_mcz,
+            commands::ask_vsb,
         ])
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {

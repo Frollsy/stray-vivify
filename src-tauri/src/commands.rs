@@ -8,6 +8,7 @@ use std::sync::atomic::Ordering;
 use tauri::{AppHandle, Window};
 
 use crate::{data_root, CLOSE_CONFIRMED};
+use tauri_plugin_dialog::DialogExt;
 
 /// 谱面文件名（与 Electron 版 chart-manager 一致）
 const CHART_FILE: &str = "vs-chart.json";
@@ -16,6 +17,31 @@ const CHART_FILE: &str = "vs-chart.json";
 pub struct OpenSongResult {
     data: Option<String>,
     path: String,
+}
+
+#[derive(serde::Serialize)]
+pub struct AskResult {
+    path: String,
+    name: String,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ImportState {
+    Success,
+    Existed,
+    Failed,
+}
+
+#[derive(serde::Serialize)]
+pub struct ImportResult {
+    state: ImportState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    folder: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    json: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<String>,
 }
 
 /// 读 charts/config.json（不存在返回 None，前端按默认值走）
@@ -152,6 +178,245 @@ pub fn update_chart_data(app: AppHandle, id: String, data: String) -> Result<(),
     // 必须无 BOM 写入，否则前端 JSON.parse 会抛（1.3.0 的老坑）
     let out = serde_json::to_string_pretty(&list).map_err(|e| e.to_string())?;
     std::fs::write(&path, out).map_err(|e| e.to_string())
+}
+
+// ---------------------------------------------------------------------------
+// 导入
+// ---------------------------------------------------------------------------
+
+fn charts_json_path(root: &std::path::Path) -> std::path::PathBuf {
+    root.join("charts").join("charts.json")
+}
+
+fn read_charts_list(root: &std::path::Path) -> Vec<serde_json::Value> {
+    std::fs::read_to_string(charts_json_path(root))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
+}
+
+/// 无 BOM 写回 charts.json
+fn write_charts_list(root: &std::path::Path, list: &[serde_json::Value]) -> Result<(), String> {
+    let out = serde_json::to_string_pretty(list).map_err(|e| e.to_string())?;
+    std::fs::write(charts_json_path(root), out).map_err(|e| e.to_string())
+}
+
+/// 选音乐文件（对应 Electron 的 ask-song）
+#[tauri::command]
+pub fn ask_song(app: AppHandle) -> Option<AskResult> {
+    let picked = app
+        .dialog()
+        .file()
+        .add_filter("Music Files", &["mp3", "wav", "ogg", "m4a"])
+        .blocking_pick_file()?;
+    let path = picked.into_path().ok()?;
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
+    Some(AskResult {
+        path: path.to_string_lossy().to_string(),
+        name,
+    })
+}
+
+/// 导入歌曲：建目录 / 拷音频 / 顺带迁移同目录的谱面 JSON，并登记到 charts.json
+#[tauri::command]
+pub fn import_song(app: AppHandle, id: String, path: String) -> ImportResult {
+    let fail = |reason: String| ImportResult {
+        state: ImportState::Failed,
+        folder: None,
+        json: None,
+        reason: Some(reason),
+    };
+
+    if id.is_empty() || id.contains('/') || id.contains('\\') || id.contains("..") {
+        return fail(format!("非法 id: {id}"));
+    }
+
+    let root = data_root(&app);
+    let folder = root.join("charts").join(&id);
+    if folder.exists() {
+        return ImportResult {
+            state: ImportState::Existed,
+            folder: None,
+            json: None,
+            reason: None,
+        };
+    }
+
+    let src = std::path::PathBuf::from(&path);
+    let Some(ext) = src
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy().to_lowercase()))
+    else {
+        return fail(String::from("文件没有扩展名"));
+    };
+
+    if let Err(e) = std::fs::create_dir_all(&folder) {
+        return fail(format!("建目录失败: {e}"));
+    }
+    let song = folder.join(format!("song{ext}"));
+    if let Err(e) = std::fs::copy(&src, &song) {
+        let _ = std::fs::remove_dir_all(&folder);
+        return fail(format!("拷贝音频失败: {e}"));
+    }
+
+    // 同目录下有谱面 json 就一起带过来（Electron 版同时认这两种文件名）
+    let parent = src.parent().unwrap_or(std::path::Path::new("."));
+    let sibling = parent
+        .join(CHART_FILE)
+        .exists()
+        .then(|| parent.join(CHART_FILE))
+        .or_else(|| parent.join("chart.json").exists().then(|| parent.join("chart.json")));
+
+    let stem = src
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
+
+    let (name, composer, bpm, diffs, json_path) = match sibling {
+        Some(src_json) => {
+            let dst_json = folder.join(CHART_FILE);
+            if let Err(e) = std::fs::copy(&src_json, &dst_json) {
+                let _ = std::fs::remove_dir_all(&folder);
+                return fail(format!("拷贝谱面失败: {e}"));
+            }
+            let parsed: serde_json::Value = std::fs::read_to_string(&dst_json)
+                .ok()
+                .and_then(|t| serde_json::from_str(&t).ok())
+                .unwrap_or(serde_json::Value::Null);
+
+            let diffs: Vec<String> = parsed["diffs"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .map(|d| {
+                            let d1 = d["meta"]["diff1"].as_str().unwrap_or("");
+                            let d2 = d["meta"]["diff2"].as_str().unwrap_or("");
+                            format!("{d1} {d2}").trim().to_string()
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let bpm = match &parsed["song"]["bpm"] {
+                serde_json::Value::String(s) => s.clone(),
+                serde_json::Value::Number(n) => n.to_string(),
+                _ => String::from("unknown"),
+            };
+            (
+                stem.clone(),
+                parsed["song"]["composer"]
+                    .as_str()
+                    .unwrap_or("unknown")
+                    .to_string(),
+                bpm,
+                diffs,
+                Some(dst_json.to_string_lossy().to_string()),
+            )
+        }
+        None => (
+            stem,
+            String::from("unknown"),
+            String::from("unknown"),
+            Vec::new(),
+            None,
+        ),
+    };
+
+    let mut list = read_charts_list(&root);
+    if list.iter().any(|c| c["id"].as_str() == Some(id.as_str())) {
+        return ImportResult {
+            state: ImportState::Existed,
+            folder: None,
+            json: None,
+            reason: None,
+        };
+    }
+    list.push(serde_json::json!({
+        "last_open": now_millis(),
+        "id": id,
+        "name": name,
+        "composer": composer,
+        "bpm": bpm,
+        "ext": ext,
+        "diffs": diffs,
+    }));
+    if let Err(e) = write_charts_list(&root, &list) {
+        let _ = std::fs::remove_dir_all(&folder);
+        return fail(format!("写 charts.json 失败: {e}"));
+    }
+
+    ImportResult {
+        state: ImportState::Success,
+        folder: Some(song.to_string_lossy().to_string()),
+        json: json_path,
+        reason: None,
+    }
+}
+
+fn now_millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+// ---------------------------------------------------------------------------
+// 压缩包格式的占位实现
+//
+// OSZ / MCZ / VSP / ZIP 需要 zip 解析与图片抽取，VSB 需要二进制解析，都还没搬过来。
+// 这里先让前端拿到"明确的不支持提示"，而不是 "Command not found" 这种未捕获异常，
+// 同时返回值取"UI 不会额外弹通用错误"的那一档，避免两条提示叠在一起。
+// ---------------------------------------------------------------------------
+
+fn toast(app: &AppHandle, msg: &str) {
+    use tauri::Emitter;
+    let _ = app.emit(
+        "notify-normal",
+        serde_json::json!({ "msg": msg, "dur": 4000 }),
+    );
+}
+
+/// 让 .zip/.svc 走到 import_zip 分支（那里会给出明确提示）
+#[tauri::command]
+pub fn detect_chart_pack(_fp: String) -> &'static str {
+    "svc"
+}
+
+#[tauri::command]
+pub fn import_zip(app: AppHandle, _id: String, _fp: String) -> bool {
+    toast(&app, "这个版本还不支持压缩包导入，后续补上");
+    true
+}
+
+#[tauri::command]
+pub fn import_vsp(app: AppHandle, _id: String, _fp: String) -> ImportResult {
+    toast(&app, "这个版本还不支持 .vsp 导入，后续补上");
+    ImportResult {
+        state: ImportState::Success,
+        folder: None,
+        json: None,
+        reason: None,
+    }
+}
+
+#[tauri::command]
+pub fn import_osz(app: AppHandle, _id: String, _fp: String) -> i64 {
+    toast(&app, "这个版本还不支持 .osz 导入，后续补上");
+    1
+}
+
+#[tauri::command]
+pub fn import_mcz(app: AppHandle, _id: String, _fp: String) -> i64 {
+    toast(&app, "这个版本还不支持 .mcz 导入，后续补上");
+    1
+}
+
+/// VSB 解析还没搬过来，先当作用户取消了选择
+#[tauri::command]
+pub fn ask_vsb(_app: AppHandle) -> Option<AskResult> {
+    None
 }
 
 /// 设置窗口标题（Electron 版用来显示谱面名）

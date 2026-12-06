@@ -1,6 +1,6 @@
 <script lang="ts" setup>
-import { asset } from '@renderer/core/platform'
-import { computed, ref, watch } from 'vue'
+import { asset, platform } from '@renderer/core/platform'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import ATextInput from '@renderer/components/a-elements/a-text-input.vue'
 import { Invoke } from '@renderer/core/ipc'
 import { GlobalStat } from '@renderer/core/globalStat'
@@ -64,12 +64,29 @@ async function on_drop(e: DragEvent) {
   }
 }
 
-/** 拖进来的压缩包：先确定它是哪种格式，再走对应的导入流程 */
+// Tauri 会把原生拖放吃掉，DOM 拿不到真实路径 —— 改由宿主事件给路径
+let stop_file_drop: (() => void) | null = null
+onMounted(() => {
+  stop_file_drop =
+    platform.on_file_drop?.((paths) => {
+      void (async () => {
+        for (const p of paths) await import_path(p)
+      })()
+    }) ?? null
+})
+onUnmounted(() => stop_file_drop?.())
+
+/** DOM 拖放入口（Electron）：拿到路径后走同一条流水线 */
 async function import_pack(file: File) {
-  if (state) return
-  const fp = window.api.get_path_for_file(file)
+  const fp = platform.get_path_for_file?.(file) ?? ''
   if (!fp) return notify.error('没能拿到文件路径……')
-  const ext = (file.name.split('.').pop() ?? '').toLowerCase()
+  await import_path(fp, file.name)
+}
+
+/** 拖进来的文件：先确定它是哪种格式，再走对应的导入流程 */
+async function import_path(fp: string, file_name?: string) {
+  if (state) return
+  const ext = ((file_name ?? fp).split('.').pop() ?? '').toLowerCase()
 
   let kind: 'svc' | 'vsp' | 'osz' | 'mcz' | 'music'
   if (ext == 'osz') kind = 'osz'

@@ -9,6 +9,7 @@
 
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
+import { getCurrentWebview } from '@tauri-apps/api/webview'
 import type { PlatformBridge } from './types'
 
 const to_command = (channel: string): string => channel.replace(/-/g, '_')
@@ -39,6 +40,27 @@ export const tauri_bridge: PlatformBridge = {
       if (disposed) fn()
       else unlisten = fn
     })
+
+    return () => {
+      disposed = true
+      unlisten?.()
+      unlisten = null
+    }
+  },
+
+  on_file_drop(handler) {
+    let unlisten: (() => void) | null = null
+    let disposed = false
+
+    void getCurrentWebview()
+      .onDragDropEvent((event) => {
+        if (disposed) return
+        if (event.payload.type === 'drop') handler(event.payload.paths)
+      })
+      .then((fn) => {
+        if (disposed) fn()
+        else unlisten = fn
+      })
 
     return () => {
       disposed = true

@@ -19,6 +19,11 @@ export interface PlatformBridge {
   send(channel: string, arg?: unknown): void
   /** 订阅宿主 → 渲染层的事件；返回取消订阅函数 */
   on(channel: string, handler: (arg: unknown) => void): () => void
+  /**
+   * 宿主层的文件拖放（Tauri 会拦截原生拖放，DOM 的 drop 事件拿不到真实路径）。
+   * Electron 下不实现——那边继续用 DOM drop + get_path_for_file。
+   */
+  on_file_drop?(handler: (paths: string[]) => void): () => void
   /** Electron 专有：拿到拖入文件的绝对路径（Tauri 走事件里的 path，不需要它） */
   get_path_for_file?(file: File): string
 }
