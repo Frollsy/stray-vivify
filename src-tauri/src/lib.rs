@@ -14,6 +14,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{Emitter, Manager, WindowEvent};
 
 mod commands;
+mod osz;
+mod pack;
 mod protocol;
 
 /// 前端调用 can_close 之后置真，CloseRequested 才会放行
@@ -74,6 +76,9 @@ pub fn run() {
             commands::import_osz,
             commands::import_mcz,
             commands::ask_vsb,
+            commands::read_osz,
+            commands::import_osz_pics,
+            commands::close_osz,
         ])
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {

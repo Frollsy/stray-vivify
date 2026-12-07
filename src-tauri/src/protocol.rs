@@ -335,6 +335,19 @@ fn serve_conn(mut stream: TcpStream, root: &Path) -> std::io::Result<()> {
     let path = path.split('#').next().unwrap_or(&path).to_string();
 
     let Some(file) = resolve(root, &path, query.as_deref()) else {
+        // osz 预览图：内容在内存里（当前打开的包），不走文件系统
+        if let Some(ix) = path.strip_prefix("/__osz__/") {
+            if let Ok(ix) = ix.trim_end_matches('/').parse::<usize>() {
+                if let Some((name, data)) = crate::osz::image_bytes(ix) {
+                    let mime = mime_of(Path::new(&name));
+                    let extra = vec![
+                        ("Content-Type".to_string(), mime.to_string()),
+                        ("Cache-Control".to_string(), "no-store".to_string()),
+                    ];
+                    return write_body(&mut stream, 200, "OK", &extra, &data);
+                }
+            }
+        }
         return write_head(&mut stream, 404, "Not Found", &[], &[]);
     };
     let Ok(bytes) = std::fs::read(&file) else {

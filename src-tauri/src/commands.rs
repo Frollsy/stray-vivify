@@ -378,16 +378,232 @@ fn toast(app: &AppHandle, msg: &str) {
     );
 }
 
-/// 让 .zip/.svc 走到 import_zip 分支（那里会给出明确提示）
+/// 判断一个压缩包是 svc（带 chart.json 的 zip）还是 osz（带 .osu 的包）
 #[tauri::command]
-pub fn detect_chart_pack(_fp: String) -> &'static str {
-    "svc"
+pub fn detect_chart_pack(fp: String) -> &'static str {
+    let p = std::path::Path::new(&fp);
+    if !p.is_file() {
+        return "invalid";
+    }
+    if crate::pack::has_entry_named(p, &["chart.json", "vs-chart.json"]) {
+        return "svc";
+    }
+    if crate::pack::has_ext(p, ".osu") {
+        return "osz";
+    }
+    "invalid"
+}
+
+fn ext_of(name: &str) -> String {
+    std::path::Path::new(name)
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy().to_lowercase()))
+        .unwrap_or_default()
+}
+
+fn register_chart(
+    root: &std::path::Path,
+    id: &str,
+    name: &str,
+    composer: &str,
+    bpm: &str,
+    ext: &str,
+    diffs: Vec<String>,
+) -> Result<(), String> {
+    let mut list = read_charts_list(root);
+    if list.iter().any(|c| c["id"].as_str() == Some(id)) {
+        return Ok(());
+    }
+    list.push(serde_json::json!({
+        "last_open": now_millis(),
+        "id": id,
+        "name": name,
+        "composer": composer,
+        "bpm": bpm,
+        "ext": ext,
+        "diffs": diffs,
+    }));
+    write_charts_list(root, &list)
+}
+
+/// svc / zip：包里带 chart.json 的谱面包，整体解包即可
+#[tauri::command]
+pub fn import_zip(app: AppHandle, id: String, fp: String) -> bool {
+    if id.is_empty() || id.contains('/') || id.contains('\\') || id.contains("..") {
+        return false;
+    }
+    let src = std::path::Path::new(&fp);
+    if !src.is_file() {
+        return false;
+    }
+    let Some((song_name, _)) = crate::pack::first_with_ext(src, &[".mp3", ".wav", ".ogg", ".m4a"])
+        .ok()
+        .flatten()
+    else {
+        return false;
+    };
+    let chart_raw = crate::pack::read(src, "vs-chart.json")
+        .ok()
+        .flatten()
+        .or_else(|| crate::pack::read(src, "chart.json").ok().flatten());
+    let Some(chart_raw) = chart_raw else {
+        return false;
+    };
+    let Ok(chart) = serde_json::from_slice::<serde_json::Value>(&chart_raw) else {
+        return false;
+    };
+
+    let root = data_root(&app);
+    let folder = root.join("charts").join(&id);
+    if folder.exists() {
+        return false;
+    }
+    if crate::pack::extract_all(src, &folder).is_err() {
+        let _ = std::fs::remove_dir_all(&folder);
+        return false;
+    }
+    // Electron 的 rename()：chart.json → vs-chart.json
+    let legacy = folder.join("chart.json");
+    if legacy.exists() {
+        let _ = std::fs::rename(&legacy, folder.join(CHART_FILE));
+    }
+
+    let version_ok = chart["version"].as_i64().map(|v| v != 0).unwrap_or(false);
+    let (name, composer, bpm, diffs) = if version_ok {
+        let diffs = chart["diffs"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .map(|d| {
+                        format!(
+                            "{} {}",
+                            d["meta"]["diff1"].as_str().unwrap_or(""),
+                            d["meta"]["diff2"].as_str().unwrap_or("")
+                        )
+                        .trim()
+                        .to_string()
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let bpm = match &chart["song"]["bpm"] {
+            serde_json::Value::String(s) => s.clone(),
+            serde_json::Value::Number(n) => n.to_string(),
+            _ => String::from("unknown"),
+        };
+        (
+            chart["song"]["name"].as_str().unwrap_or("unknown").to_string(),
+            chart["song"]["composer"].as_str().unwrap_or("unknown").to_string(),
+            bpm,
+            diffs,
+        )
+    } else {
+        let stem = std::path::Path::new(&song_name)
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_default();
+        (stem, String::from("unknown"), String::from("unknown"), Vec::new())
+    };
+
+    if register_chart(&root, &id, &name, &composer, &bpm, &ext_of(&song_name), diffs).is_err() {
+        let _ = std::fs::remove_dir_all(&folder);
+        return false;
+    }
+    true
+}
+
+/// osz：解析全部 .osu 并生成 vs-chart.json
+#[tauri::command]
+pub fn import_osz(app: AppHandle, id: String, fp: String) -> i64 {
+    if id.is_empty() || id.contains('/') || id.contains('\\') || id.contains("..") {
+        return 0;
+    }
+    let src = std::path::Path::new(&fp);
+    let Ok(parsed) = crate::osz::parse(src) else {
+        toast(&app, "这个 osz 解析失败（没有 .osu 或压缩包损坏）");
+        return 0;
+    };
+    let Some((audio_ext, audio)) = parsed.audio.clone() else {
+        toast(&app, "这个 osz 里没有音频文件");
+        return 0;
+    };
+
+    let root = data_root(&app);
+    let folder = root.join("charts").join(&id);
+    if folder.exists() {
+        return 0;
+    }
+    if std::fs::create_dir_all(&folder).is_err() {
+        return 0;
+    }
+    if std::fs::write(folder.join(format!("song{audio_ext}")), &audio).is_err() {
+        let _ = std::fs::remove_dir_all(&folder);
+        return 0;
+    }
+    if let Some((iname, idata)) = parsed.images.first() {
+        let _ = std::fs::write(folder.join(format!("song{}", ext_of(iname))), idata);
+    }
+
+    let diffs_meta: Vec<String> = parsed
+        .diffs
+        .iter()
+        .map(|d| {
+            format!(
+                "{} {}",
+                d["meta"]["diff1"].as_str().unwrap_or(""),
+                d["meta"]["diff2"].as_str().unwrap_or("")
+            )
+            .trim()
+            .to_string()
+        })
+        .collect();
+
+    let chart = serde_json::json!({
+        "diffs": parsed.diffs,
+        "song": parsed.song,
+        "version": -1,
+    });
+    let Ok(text) = serde_json::to_string_pretty(&chart) else {
+        let _ = std::fs::remove_dir_all(&folder);
+        return 0;
+    };
+    if std::fs::write(folder.join(CHART_FILE), text).is_err() {
+        let _ = std::fs::remove_dir_all(&folder);
+        return 0;
+    }
+
+    let name = parsed.song["name"].as_str().unwrap_or("unknown").to_string();
+    let composer = parsed.song["composer"].as_str().unwrap_or("unknown").to_string();
+    let bpm = parsed.song["bpm"].as_str().unwrap_or("unknown").to_string();
+    if register_chart(&root, &id, &name, &composer, &bpm, &audio_ext, diffs_meta).is_err() {
+        let _ = std::fs::remove_dir_all(&folder);
+        return 0;
+    }
+    1
+}
+
+/// 编辑器内的 osz 预览（导入向导）
+#[tauri::command]
+pub fn read_osz(fp: String) -> Option<serde_json::Value> {
+    crate::osz::preview(std::path::Path::new(&fp))
+}
+
+/// 向导里"我要这个背景"：把当前 osz 的第 ix 张图存成 song<ext>
+#[tauri::command]
+pub fn import_osz_pics(app: AppHandle, id: String, ix: i64) -> bool {
+    let Some((name, data)) = crate::osz::image_bytes(ix.max(0) as usize) else {
+        return false;
+    };
+    let dir = data_root(&app).join("charts").join(&id);
+    if std::fs::create_dir_all(&dir).is_err() {
+        return false;
+    }
+    std::fs::write(dir.join(format!("song{}", ext_of(&name))), data).is_ok()
 }
 
 #[tauri::command]
-pub fn import_zip(app: AppHandle, _id: String, _fp: String) -> bool {
-    toast(&app, "这个版本还不支持压缩包导入，后续补上");
-    true
+pub fn close_osz() {
+    crate::osz::clear_current();
 }
 
 #[tauri::command]
@@ -399,12 +615,6 @@ pub fn import_vsp(app: AppHandle, _id: String, _fp: String) -> ImportResult {
         json: None,
         reason: None,
     }
-}
-
-#[tauri::command]
-pub fn import_osz(app: AppHandle, _id: String, _fp: String) -> i64 {
-    toast(&app, "这个版本还不支持 .osz 导入，后续补上");
-    1
 }
 
 #[tauri::command]
