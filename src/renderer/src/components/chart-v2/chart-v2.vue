@@ -4,12 +4,13 @@ import { Storage } from '@renderer/core/storage'
 import ChartTiming from '@renderer/components/chart-v2/chart-tabs/chart-timing.vue'
 import Preview from '@renderer/components/chart-v2/preview.vue'
 import Playfield from '@renderer/components/chart-v2/playfield.vue'
-import { onUnmounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
 import ChartMain from '@renderer/components/chart-v2/chart-tabs/chart-main.vue'
 import { EventHub } from '@renderer/core/misc/eventhub'
 import { Chart } from '@renderer/core/chart/chart'
 import { notify } from '@renderer/core/misc/notify'
 import { route } from '@renderer/core/misc/route'
+import { platform } from '@renderer/core/platform'
 
 const drag_depth = ref(0)
 /** dragenter/dragleave 在每个子元素上都会触发一次，用计数器判断是不是真的离开了 */
@@ -27,7 +28,7 @@ async function on_drop(e: DragEvent) {
   drag_depth.value = 0
   const files = Array.from(e.dataTransfer?.files ?? [])
   for (const file of files) {
-    const fp = window.api.get_path_for_file(file)
+    const fp = platform.get_path_for_file?.(file)
     if (!fp) {
       notify.error('没能拿到文件路径（呜呜')
       continue
@@ -35,6 +36,17 @@ async function on_drop(e: DragEvent) {
     await Chart.$current.import_file(fp)
   }
 }
+
+let stop_file_drop: (() => void) | undefined
+onMounted(() => {
+  stop_file_drop = platform.on_file_drop?.(async (paths) => {
+    const chart = Chart.current
+    for (const path of paths) {
+      if (!chart || Chart.current !== chart) return
+      if (path.toLowerCase().endsWith('.vsb')) await chart.load_vsb_file(path)
+    }
+  })
+})
 
 function on_keydown(e: KeyboardEvent) {
   if (e.key != 'Tab') return
@@ -47,6 +59,7 @@ function on_keydown(e: KeyboardEvent) {
 document.addEventListener('keydown', on_keydown)
 
 onUnmounted(() => {
+  stop_file_drop?.()
   document.removeEventListener('keydown', on_keydown)
 })
 

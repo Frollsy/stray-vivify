@@ -556,9 +556,14 @@ export class Chart extends StopClass {
   }
 
   async load_vsb_file(fp: string) {
-    const r = await Invoke('read-vsb', { fp })
+    let r: Awaited<ReturnType<typeof Invoke<'read-vsb'>>>
+    try {
+      r = await Invoke('read-vsb', { fp })
+    } catch (error) {
+      return notify.error(`读取 VSB 失败：${String(error)}`)
+    }
     if (!r) return notify.error('读取vsb失败……')
-    this.load_vsb(r)
+    if (Chart.current === this) this.load_vsb(r)
   }
 
   async load_vsc_file(fp: string) {

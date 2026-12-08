@@ -38,16 +38,16 @@ sudo zypper install gcc gcc-c++ make pkg-config libopenssl-devel gtk3-devel \
 ## 2. 装工具链
 
 ```bash
-# Node ≥ 20
+# Node ≥ 22.13
 curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.1/install.sh | bash
-nvm install 20 && nvm use 20
+nvm install 22 && nvm use 22
 
 # Rust
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
 source "$HOME/.cargo/env"
 
 # pnpm
-corepack enable
+npm install -g pnpm@11
 ```
 
 ## 3. 一键构建
@@ -56,15 +56,15 @@ corepack enable
 bash build-linux.sh
 ```
 
-脚本做的事：检查依赖 → `pnpm install --ignore-scripts` → `pnpm run build` → `cargo build --release`
+脚本做的事：检查依赖 → `pnpm install --frozen-lockfile --ignore-scripts` → `pnpm run build` → `cargo build --release`
 → 把 `charts/ skin/ external/` 复制到产物旁边。
 
 如果不想用脚本，手动三步等价：
 
 ```bash
-pnpm install --ignore-scripts
+pnpm install --frozen-lockfile --ignore-scripts
 pnpm run build                              # 前端产物进 out/renderer
-cargo build --release --manifest-path src-tauri/Cargo.toml
+cargo build --release --locked --manifest-path src-tauri/Cargo.toml
 cp -R charts skin external src-tauri/target/release/
 ```
 
@@ -96,13 +96,13 @@ cd src-tauri/target/release
 * **沙箱/Flatpak**：如果在 Flatpak 里跑，需要允许网络命名空间访问（回环服务要用）。
 * **音频**：走浏览器路径（WebAudio），没声音先检查 PipeWire/PulseAudio。
 
-## 6. 这一版没做的功能
+## 6. 导入和已知限制
 
-导入导出（vsb / vsp / osz / mcz）、备份恢复、皮肤切换、外部 mod、无边框窗口、试玩全屏。
-所以 `charts/` 里带的是几张能直接打开的谱面（作者不公开的那张已剔除），
-**暂时没法导入新谱**。
+在曲目列表导入音频、OSZ 和 SVC。在编辑器里导入 VSB 会给当前曲目新增一个难度。
+发布源码包的 `charts/` 带有六张可直接打开的示例谱。
+
+VSP / MCZ 导入、导出、备份恢复、皮肤切换、外部 mod、无边框窗口、试玩全屏仍待迁移。
 
 ## 7. 想核对改动
 
-`patches-1.3.0/` 是完整改动集，按文件名顺序 `git apply --binary` 即可复现；
-`docs/` 里有每一步的设计与实测数据（含平台相关的坑）。
+源码包已经包含全部改动。需要在原始 1.3.0 基线上复现时，可参照 [BUILD.md](BUILD.md) 的补丁顺序。

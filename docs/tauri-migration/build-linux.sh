@@ -8,12 +8,12 @@ say() { printf '\033[1;36m[build]\033[0m %s\n' "$*"; }
 die() { printf '\033[1;31m[错误]\033[0m %s\n' "$*" >&2; exit 1; }
 
 say "检查工具链"
-command -v node  >/dev/null 2>&1 || die "缺少 node（需要 ≥ 20）"
-command -v pnpm  >/dev/null 2>&1 || die "缺少 pnpm（corepack enable 即可）"
+command -v node  >/dev/null 2>&1 || die "缺少 node（需要 ≥ 22.13）"
+command -v pnpm  >/dev/null 2>&1 || die "缺少 pnpm（npm install -g pnpm@11）"
 command -v cargo >/dev/null 2>&1 || die "缺少 cargo（https://rustup.rs）"
 
-NODE_MAJOR=$(node -p 'process.versions.node.split(".")[0]')
-[ "$NODE_MAJOR" -ge 20 ] || die "Node 版本过低：$(node -v)（需要 ≥ 20）"
+node -e 'const [major, minor] = process.versions.node.split(".").map(Number); process.exit(major > 22 || (major === 22 && minor >= 13) ? 0 : 1)' \
+  || die "Node 版本过低：$(node -v)（需要 ≥ 22.13）"
 
 say "检查系统库"
 if command -v pkg-config >/dev/null 2>&1; then
@@ -27,13 +27,13 @@ else
 fi
 
 say "安装 JS 依赖（跳过 Electron 运行时下载，构建用不到）"
-pnpm install --ignore-scripts
+pnpm install --frozen-lockfile --ignore-scripts
 
 say "构建前端 → out/renderer"
 pnpm run build
 
 say "编译 Rust 外壳（首次约 10 分钟）"
-cargo build --release --manifest-path src-tauri/Cargo.toml
+cargo build --release --locked --manifest-path src-tauri/Cargo.toml
 
 OUT=src-tauri/target/release
 say "复制资源到产物目录"

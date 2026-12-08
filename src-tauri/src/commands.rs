@@ -204,10 +204,14 @@ fn write_charts_list(root: &std::path::Path, list: &[serde_json::Value]) -> Resu
 /// 选音乐文件（对应 Electron 的 ask-song）
 #[tauri::command]
 pub fn ask_song(app: AppHandle) -> Option<AskResult> {
+    pick_file(&app, "Music Files", &["mp3", "wav", "ogg", "m4a"])
+}
+
+fn pick_file(app: &AppHandle, name: &str, extensions: &[&str]) -> Option<AskResult> {
     let picked = app
         .dialog()
         .file()
-        .add_filter("Music Files", &["mp3", "wav", "ogg", "m4a"])
+        .add_filter(name, extensions)
         .blocking_pick_file()?;
     let path = picked.into_path().ok()?;
     let name = path
@@ -218,6 +222,14 @@ pub fn ask_song(app: AppHandle) -> Option<AskResult> {
         path: path.to_string_lossy().to_string(),
         name,
     })
+}
+
+/// Electron 的 ask-file 约定：第一个元素是过滤器名称，其余是扩展名。
+#[tauri::command]
+pub async fn ask_file(app: AppHandle, file: Vec<String>) -> Option<String> {
+    let (name, extensions) = file.split_first()?;
+    let extensions: Vec<_> = extensions.iter().map(String::as_str).collect();
+    pick_file(&app, name, &extensions).map(|picked| picked.path)
 }
 
 /// 导入歌曲：建目录 / 拷音频 / 顺带迁移同目录的谱面 JSON，并登记到 charts.json
@@ -363,11 +375,7 @@ fn now_millis() -> u64 {
 }
 
 // ---------------------------------------------------------------------------
-// 压缩包格式的占位实现
-//
-// OSZ / MCZ / VSP / ZIP 需要 zip 解析与图片抽取，VSB 需要二进制解析，都还没搬过来。
-// 这里先让前端拿到"明确的不支持提示"，而不是 "Command not found" 这种未捕获异常，
-// 同时返回值取"UI 不会额外弹通用错误"的那一档，避免两条提示叠在一起。
+// 压缩包导入
 // ---------------------------------------------------------------------------
 
 fn toast(app: &AppHandle, msg: &str) {
@@ -623,10 +631,19 @@ pub fn import_mcz(app: AppHandle, _id: String, _fp: String) -> i64 {
     1
 }
 
-/// VSB 解析还没搬过来，先当作用户取消了选择
 #[tauri::command]
-pub fn ask_vsb(_app: AppHandle) -> Option<AskResult> {
-    None
+pub async fn ask_vsb(app: AppHandle) -> Option<AskResult> {
+    pick_file(&app, "VSB", &["vsb"])
+}
+
+#[tauri::command]
+pub async fn read_vsb(fp: String) -> Result<crate::vsb::ChartData, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = std::fs::read(fp).map_err(|e| format!("无法打开文件：{e}"))?;
+        crate::vsb::parse(&bytes).map_err(str::to_owned)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// 设置窗口标题（Electron 版用来显示谱面名）

@@ -17,6 +17,7 @@ mod commands;
 mod osz;
 mod pack;
 mod protocol;
+mod vsb;
 
 /// 前端调用 can_close 之后置真，CloseRequested 才会放行
 pub(crate) static CLOSE_CONFIRMED: AtomicBool = AtomicBool::new(false);
@@ -68,6 +69,7 @@ pub fn run() {
             commands::backup_chart,
             commands::save_chart,
             commands::update_chart_data,
+            commands::ask_file,
             commands::ask_song,
             commands::import_song,
             commands::detect_chart_pack,
@@ -76,6 +78,7 @@ pub fn run() {
             commands::import_osz,
             commands::import_mcz,
             commands::ask_vsb,
+            commands::read_vsb,
             commands::read_osz,
             commands::import_osz_pics,
             commands::close_osz,

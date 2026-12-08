@@ -10,9 +10,8 @@ import IexporterGml from '@renderer/components/modals/iexporter-gml.vue'
 const chart = Chart.$current
 
 async function read_vsb() {
-  const fp = await Invoke('ask-file', { file: ['vsb文件', 'vsb'] })
-  if (!fp) return
-  chart.load_vsb_file(fp)
+  const picked = await Invoke('ask-vsb')
+  if (picked) await chart.load_vsb_file(picked.path)
 }
 
 async function read_vsc() {
