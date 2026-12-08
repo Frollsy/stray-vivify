@@ -293,17 +293,38 @@ export class Chart extends StopClass {
     const lines = r.split('\n')
     const notes: ChartTypeV2.note[] = []
     const timing: ChartTypeV2.timing[] = []
+    const groups: ChartTypeV2.note_group[] = []
+    /** 当前所在的时间组（timinggroup 块内） */
+    let group: number | undefined = undefined
     lines.forEach((line) => {
-      const [stime, stype, slane, sextra = undefined] = line.split(',')
+      // 行内注释与 CRLF 都吃掉
+      const clean = line.split('//')[0].replace(/\r$/, '').trim()
+      if (!clean) return
+      // timinggroup(id=2,noinput){ ... }
+      if (clean.startsWith('timinggroup')) {
+        const id = /id\s*=\s*(\d+)/.exec(clean)
+        group = id ? parseInt(id[1]) : undefined
+        if (group !== undefined && !groups.some((g) => g.id === group)) {
+          groups.push({ id: group, noinput: /\bnoinput\b/.test(clean) })
+        }
+        return
+      }
+      if (clean.startsWith('}')) {
+        group = undefined
+        return
+      }
+      const [stime, stype, slane, sextra = undefined] = clean.split(',')
       const time = parseFloat(stime)
       const type = parseInt(stype)
       const lane = parseInt(slane)
+      if (!Number.isFinite(time) || !Number.isFinite(type) || !Number.isFinite(lane)) return
       if (type == 2 && sextra) {
         return notes.push({
           time,
           lane,
           width: 1,
-          len: (parseFloat(sextra) ?? 0) - time
+          len: (parseFloat(sextra) ?? 0) - time,
+          group
         })
       } else if (type == 3 && sextra) {
         const matched = sextra.split('|')[0].slice(2)
@@ -314,6 +335,14 @@ export class Chart extends StopClass {
           den: 4
         })
       }
+      // 宽条（IC 扩展）：9/10 普通、11/12 strict、13/14 地雷
+      if (type >= 9 && type <= 14) {
+        const width = type === 9 || type === 11 || type === 13 ? 3 : 4
+        const snm = type >= 13 ? 1 : type >= 11 ? 2 : 0
+        // 靠右只认 3；宽 4 一律 0
+        const anchor = width === 4 ? 0 : width === 3 ? (lane === 3 ? 1 : 0) : lane
+        return notes.push({ time, lane: anchor, width, snm, group })
+      }
       let width = 1
       let snm = 0
       if (type == 1 || type == 8 || type == 7) width = 2
@@ -323,13 +352,15 @@ export class Chart extends StopClass {
         time,
         lane,
         width,
-        snm
+        snm,
+        group
       })
     })
 
     const diff = Chart_diff.createDiff()
     diff.notes = Chart_diff.validate_notes(notes)
     diff.timing = Chart_diff.validate_timing(timing)
+    if (groups.length) diff.groups = groups
     this.add_diff(diff)
     setTimeout(() => {
       this.diff.fuck_shown(this.audio.current_time, true)
@@ -496,7 +527,7 @@ export class Chart extends StopClass {
     const fname = this.diff.diff1 + '.vsc'
     Invoke('write-file', {
       id: this.id,
-      data: Chart_diff.to_vsc(this.diff.diff).join('\n'),
+      data: Chart_diff.to_vsc_text(this.diff.diff).join('\n'),
       fname: fname
     })
       .then(() => notify.success('已导出为vsc!!!!!!!'))
@@ -512,7 +543,7 @@ export class Chart extends StopClass {
     const names = ['OPENING', 'MIDDLE', 'FINALE', 'ENCORE']
     const vsc = this.diffs.map((d, i) => ({
       name: names[i] ?? `DIFF${i + 1}`,
-      text: Chart_diff.to_vsc(d).join('\n')
+      text: Chart_diff.to_vsc_text(d).join('\n')
     }))
     try {
       const path = await Invoke(ext == 'svc' ? 'export-svc' : 'export-zip', { id: this.id, vsc })

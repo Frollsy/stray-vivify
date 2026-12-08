@@ -31,6 +31,38 @@ function parse_type(v: string) {
       throw new Error('Unknown Type.' + v)
   }
 }
+
+/**
+ * 一行 .vsc 的类型号。
+ * 宽 3 / 4 用 IC 扩展：9/10 普通、11/12 strict（编辑器里就是 S 开关）、13/14 地雷（B 开关）。
+ */
+function note_type_of(note: ChartTypeV2.normal_note): number {
+  if (note.width >= 3) {
+    const base = note.width === 3 ? 9 : 10
+    if (note.snm === 1) return base + 4
+    if (note.snm === 2) return base + 2
+    return base
+  }
+  if (note.width === 1) return note.snm === 2 ? 8 : note.snm === 1 ? 6 : 0
+  return note.snm === 2 ? 8 : note.snm === 1 ? 7 : 1
+}
+
+/**
+ * 宽条只有「靠左 / 靠右」两种，靠右在 .vsc 里固定写 3（写别的值都按靠左读），
+ * 4 宽忽略轨道字段、统一写 0（统计会读它）。
+ */
+function note_lane_of(note: ChartTypeV2.normal_note): number {
+  if (note.width >= 4) return 0
+  if (note.width === 3) return note.lane >= 1 ? 3 : 0
+  return note.lane
+}
+
+function note_to_vsc_line(note: ChartTypeV2.note): string {
+  if ('len' in note) {
+    return `${note.time.toFixed(2)},2,${note.lane},${(note.time + note.len).toFixed(2)}`
+  }
+  return `${note.time.toFixed(2)},${note_type_of(note)},${note_lane_of(note)}`
+}
 function is_note(v: ChartTypeV2.note): v is ChartTypeV2.normal_note {
   return 'snm' in v
 }
@@ -387,7 +419,8 @@ export class Chart_diff extends StopClass {
           lane: Math.max(x.lane, 0),
           time: x.time,
           width: 1,
-          snm: x.snm == 2 ? 0 : x.snm
+          snm: x.snm == 2 ? 0 : x.snm,
+          group: x.group
         }
       if (!is_note(x)) {
         if (x.len == 0) {
@@ -395,7 +428,8 @@ export class Chart_diff extends StopClass {
             lane: x.lane,
             time: x.time,
             width: x.width,
-            snm: 0
+            snm: 0,
+            group: x.group
           }
         }
       }
@@ -413,51 +447,55 @@ export class Chart_diff extends StopClass {
   }
 
   static to_vsc(diff: ChartTypeV2.diff) {
-    const strs: string[] = []
-    const parsed_notes = diff.notes.map((note) => {
-      if ('len' in note) {
-        return {
-          time: note.time,
-          lane: note.lane,
-          len: note.len,
-          n: 'h'
-        }
-      } else {
-        // then its a note
-        if (note.snm == 1) {
-          if (note.width == 1) return { time: note.time, lane: note.lane, n: 'm' }
-          return { time: note.time, lane: note.lane, n: 'mb' }
-        } else if (note.snm == 2) {
-          return { time: note.time, lane: note.lane, n: 's' }
-        } else {
-          if (note.width == 1) return { time: note.time, lane: note.lane, n: 'n' }
-          else return { time: note.time, lane: note.lane, n: 'b' }
-        }
-      }
-    })
-    const all_the_notes = [
-      parsed_notes,
-      diff.timing.map((x) => {
-        return { time: x.time, bpm: x.bpm, n: 'p', lane: 0 }
-      })
-    ]
-      .flat()
-      .toSorted((a, b) => a.time - b.time)
-    for (const note of all_the_notes) {
-      let str = note.time.toFixed(2)
-      str += ',' + parse_type(note.n)
-      str += ',' + note.lane
-      if ('len' in note) {
-        str += ','
-        // @ts-expect-error why there's fucking me at *note.len* is number|undef
-        str += (note.len + note.time).toFixed(2)
-      } else if ('bpm' in note) {
-        str += ','
-        str += `b:${note.bpm}|t:${note.time.toFixed(2)}|v:undefined|s:undefined`
-      }
-      strs.push(str)
+    return this.to_vsc_grouped(diff).map((x) => x.text)
+  }
+
+  /**
+   * 带时间组的导出：返回「行 + 所属组」的列表，`to_vsc` 与
+   * "按组拆分文件"之类的新导出都走这里，避免两套序列化。
+   */
+  static to_vsc_grouped(diff: ChartTypeV2.diff) {
+    const out: { text: string; group?: number }[] = []
+    for (const note of diff.notes) {
+      out.push({ text: note_to_vsc_line(note), group: note.group })
     }
-    return strs
+    // BPM 行不归组：timinggroup 里改 BPM 是另一套语义，这里保持原样
+    for (const t of diff.timing) {
+      out.push({
+        text: `${t.time.toFixed(2)},${parse_type('p')},0,b:${t.bpm}|t:${t.time.toFixed(2)}|v:undefined|s:undefined`
+      })
+    }
+    return out.toSorted((a, b) => parseFloat(a.text) - parseFloat(b.text))
+  }
+
+  /** 导出成完整文本（含 timinggroup 块） */
+  static to_vsc_text(diff: ChartTypeV2.diff) {
+    const lines = this.to_vsc_grouped(diff)
+    const groups = new Map<number, string[]>()
+    for (const line of lines) {
+      if (line.group === undefined) continue
+      if (!groups.has(line.group)) groups.set(line.group, [])
+      groups.get(line.group)!.push(line.text)
+    }
+    const meta = new Map<number, ChartTypeV2.note_group>()
+    for (const g of diff.groups ?? []) meta.set(g.id, g)
+
+    // 在某个组的第一个音符处开块：整体按时间走，块内只放这一组的行
+    const text: string[] = []
+    const emitted = new Set<number>()
+    for (const line of lines) {
+      if (line.group === undefined) {
+        text.push(line.text)
+        continue
+      }
+      if (emitted.has(line.group)) continue
+      emitted.add(line.group)
+      const m = meta.get(line.group)
+      text.push(`timinggroup(id=${line.group}${m?.noinput ? ',noinput' : ''}){`)
+      text.push(...groups.get(line.group)!)
+      text.push('}')
+    }
+    return text
   }
 
   static useCreateDiff(ch: Chart, index: number) {

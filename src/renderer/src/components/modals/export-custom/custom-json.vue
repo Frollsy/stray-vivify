@@ -28,7 +28,7 @@ function do_export() {
     const gml = info_data.value
     if (!gml) return
     const diffs = diff_indexs.map((ix) =>
-        ix == -1 ? 0 : Chart_diff.to_vsc(chart.diffs[ix]).join('\n')
+        ix == -1 ? 0 : Chart_diff.to_vsc_text(chart.diffs[ix]).join('\n')
     )
     const _arg = {
         crop: args.value.crop,

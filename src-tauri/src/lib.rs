@@ -89,6 +89,7 @@ pub fn run() {
             commands::remove_chart,
             commands::import_sprite,
             commands::import_background,
+            commands::open_file_utf,
         ])
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {

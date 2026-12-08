@@ -694,6 +694,15 @@ pub fn set_process_name(window: Window, name: String) {
     let _ = window.set_title(&name);
 }
 
+/// 读文本文件（.vsc 导入用；对应 Electron 的 open-file-utf）
+#[tauri::command]
+pub async fn open_file_utf(path: String) -> Option<String> {
+    tauri::async_runtime::spawn_blocking(move || std::fs::read_to_string(path).ok())
+        .await
+        .ok()
+        .flatten()
+}
+
 // ---------------------------------------------------------------------------
 // 导出 / 删除 / 图片导入
 // ---------------------------------------------------------------------------

@@ -14,6 +14,7 @@ import { toRaw, toValue, unref } from 'vue'
 import { EventHub, StopClass } from '@renderer/core/misc/eventhub'
 import { GlobalStat } from '@renderer/core/globalStat'
 import { AntiAddiction } from '@renderer/core/misc/anti-addiction'
+import { Chart_diff } from '@renderer/core/chart/diff'
 
 // @ts-expect-error
 window.sv = {
@@ -27,6 +28,7 @@ window.sv = {
   shortcuts: ShortCuts,
   invoke: Invoke,
   store: Storage,
+  Chart_diff: Chart_diff,
   frame: FrameRate,
   skin: Skin,
   eventhub: EventHub,

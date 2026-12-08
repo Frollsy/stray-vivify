@@ -50,13 +50,30 @@ const VSP_DIFF_NAMES = ['Opening', 'Middle', 'Finale', 'Encore']
  * Parse a game-readable .vsc file into the chart data structure used by the editor.
  * Keep this in sync with Chart.load_vsc in the renderer.
  */
-function parse_vsc(text: string): Pick<ChartTypeV2.diff, 'notes' | 'timing'> {
+function parse_vsc(
+  text: string
+): Pick<ChartTypeV2.diff, 'notes' | 'timing'> & { groups?: ChartTypeV2.note_group[] } {
   const notes: ChartTypeV2.note[] = []
   const timing: ChartTypeV2.timing[] = []
+  const groups: ChartTypeV2.note_group[] = []
+  let group: number | undefined = undefined
 
   for (const raw_line of text.split(/\r?\n/)) {
-    const line = raw_line.trim()
+    const line = raw_line.split('//')[0].trim()
     if (!line) continue
+    // timinggroup(id=2,noinput){ ... }
+    if (line.startsWith('timinggroup')) {
+      const id = /id\s*=\s*(\d+)/.exec(line)
+      group = id ? Number.parseInt(id[1], 10) : undefined
+      if (group !== undefined && !groups.some((g) => g.id === group)) {
+        groups.push({ id: group, noinput: /\bnoinput\b/.test(line) })
+      }
+      continue
+    }
+    if (line.startsWith('}')) {
+      group = undefined
+      continue
+    }
     const [stime, stype, slane, sextra] = line.split(',')
     const time = Number.parseFloat(stime)
     const type = Number.parseInt(stype, 10)
@@ -72,7 +89,8 @@ function parse_vsc(text: string): Pick<ChartTypeV2.diff, 'notes' | 'timing'> {
         time,
         lane,
         width: 1,
-        len: Math.max(end_time - time, 0)
+        len: Math.max(end_time - time, 0),
+        group
       })
       continue
     }
@@ -86,12 +104,21 @@ function parse_vsc(text: string): Pick<ChartTypeV2.diff, 'notes' | 'timing'> {
       continue
     }
 
+    // 宽条（IC 扩展）：9/10 普通、11/12 strict、13/14 地雷
+    if (type >= 9 && type <= 14) {
+      const width = type === 9 || type === 11 || type === 13 ? 3 : 4
+      const snm = type >= 13 ? 1 : type >= 11 ? 2 : 0
+      const anchor = width === 4 ? 0 : width === 3 ? (lane === 3 ? 1 : 0) : lane
+      notes.push({ time, lane: anchor, width, snm, group })
+      continue
+    }
+
     let width = 1
     let snm = 0
     if (type == 1 || type == 7 || type == 8) width = 2
     if (type == 6 || type == 7) snm = 1
     if (type == 8) snm = 2
-    notes.push({ time, lane, width, snm })
+    notes.push({ time, lane, width, snm, group })
   }
 
   notes.sort((a, b) => a.time - b.time)
@@ -99,7 +126,7 @@ function parse_vsc(text: string): Pick<ChartTypeV2.diff, 'notes' | 'timing'> {
   if (timing.length == 0) {
     timing.push({ time: 0, bpm: 120, num: 4, den: 4 })
   }
-  return { notes, timing }
+  return groups.length ? { notes, timing, groups } : { notes, timing }
 }
 
 export default class ChartManager {
@@ -631,7 +658,7 @@ export default class ChartManager {
       const vsc_entry = find_entry(VSP_DIFF_NAMES[i].toLowerCase() + '.vsc')
       if (!vsc_entry) continue
 
-      let parsed: Pick<ChartTypeV2.diff, 'notes' | 'timing'>
+      let parsed: Pick<ChartTypeV2.diff, 'notes' | 'timing' | 'groups'>
       try {
         parsed = parse_vsc(vsc_entry.getData().toString('utf-8'))
       } catch {
@@ -642,6 +669,7 @@ export default class ChartManager {
       diffs.push({
         notes: parsed.notes,
         timing: parsed.timing,
+        groups: parsed.groups,
         meta: {
           charter: designers[i] ?? '',
           diff1,

@@ -76,6 +76,8 @@ export namespace ChartTypeV2 {
     width: number
     // s or mine, 1 for mine 2 for S 0 for normal ones
     snm: number
+    /** 时间组 id（1..99）；不填表示不在任何组里 */
+    group?: number
   }
 
   export type hold_note = {
@@ -83,6 +85,7 @@ export namespace ChartTypeV2 {
     lane: number
     width: number
     len: number
+    group?: number
   }
   export type note = normal_note | hold_note
 
@@ -118,6 +121,16 @@ export namespace ChartTypeV2 {
     override?: {
       max_lane?: number
     }
+    /** 时间组元数据；只有出现在这里的组会被导出成 timinggroup 块 */
+    groups?: note_group[]
+  }
+
+  export type note_group = {
+    id: number
+    /** 只画不判（.vsc 的 noinput） */
+    noinput?: boolean
+    /** 编辑器里隐藏该组（分层渲染） */
+    hidden?: boolean
   }
   export type meta = {
     charter: string
