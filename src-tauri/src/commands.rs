@@ -44,6 +44,13 @@ pub struct ImportResult {
     reason: Option<String>,
 }
 
+/// 导出时附带的 .vsc（游戏可读格式），由渲染层用 Chart_diff.to_vsc 生成
+#[derive(serde::Deserialize)]
+pub struct VscFile {
+    name: String,
+    text: String,
+}
+
 /// 读 charts/config.json（不存在返回 None，前端按默认值走）
 #[tauri::command]
 pub fn get_conf(app: AppHandle) -> Option<String> {
@@ -650,4 +657,216 @@ pub async fn read_vsb(fp: String) -> Result<crate::vsb::ChartData, String> {
 #[tauri::command]
 pub fn set_process_name(window: Window, name: String) {
     let _ = window.set_title(&name);
+}
+
+// ---------------------------------------------------------------------------
+// 导出 / 删除 / 图片导入
+// ---------------------------------------------------------------------------
+
+fn safe_component(name: &str) -> bool {
+    !name.is_empty() && !name.contains('/') && !name.contains('\\') && !name.contains("..")
+}
+
+fn chart_folder(app: &AppHandle, id: &str) -> Option<std::path::PathBuf> {
+    if !safe_component(id) {
+        return None;
+    }
+    Some(data_root(app).join("charts").join(id))
+}
+
+fn find_image(folder: &std::path::Path, stem: &str) -> Option<std::path::PathBuf> {
+    for e in std::fs::read_dir(folder).ok()?.flatten() {
+        let p = e.path();
+        if !p.is_file() {
+            continue;
+        }
+        let name = p.file_name()?.to_string_lossy().to_lowercase();
+        let ext = p
+            .extension()
+            .map(|x| x.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        if name.starts_with(stem) && ["png", "jpg", "jpeg", "gif", "webp"].contains(&ext.as_str()) {
+            return Some(p);
+        }
+    }
+    None
+}
+
+fn find_audio(folder: &std::path::Path) -> Option<std::path::PathBuf> {
+    for e in std::fs::read_dir(folder).ok()?.flatten() {
+        let p = e.path();
+        let ext = p
+            .extension()
+            .map(|x| x.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        if p.is_file() && ["mp3", "ogg", "wav", "m4a"].contains(&ext.as_str()) {
+            return Some(p);
+        }
+    }
+    None
+}
+
+/// 打包：音频 + vs-chart.json + 封面 + 附带的 .vsc（游戏可读格式）
+fn export_pack(
+    app: &AppHandle,
+    id: &str,
+    ext: &str,
+    vsc: Option<Vec<VscFile>>,
+) -> Result<String, String> {
+    let folder = chart_folder(app, id).ok_or_else(|| String::from("非法 id"))?;
+    if !folder.is_dir() {
+        return Err(format!("找不到谱面目录: {}", folder.display()));
+    }
+    let audio = find_audio(&folder).ok_or_else(|| String::from("谱面目录里没有音频"))?;
+    // 1.3.0 写 vs-chart.json；存量目录里是旧名 chart.json，两个都认
+    let chart_json = if folder.join(CHART_FILE).is_file() {
+        folder.join(CHART_FILE)
+    } else if folder.join("chart.json").is_file() {
+        folder.join("chart.json")
+    } else {
+        return Err(String::from("谱面目录里没有 vs-chart.json / chart.json"));
+    };
+
+    let out = data_root(app).join("charts").join(format!("{id}{ext}"));
+    let file = std::fs::File::create(&out).map_err(|e| format!("创建失败: {e}"))?;
+    let mut zw = zip::ZipWriter::new(file);
+    let opts =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+
+    let mut add = |name: String, bytes: Vec<u8>| -> Result<(), String> {
+        zw.start_file(name, opts).map_err(|e| e.to_string())?;
+        std::io::Write::write_all(&mut zw, &bytes).map_err(|e| e.to_string())
+    };
+
+    add(
+        audio.file_name().unwrap().to_string_lossy().to_string(),
+        std::fs::read(&audio).map_err(|e| e.to_string())?,
+    )?;
+    add(
+        chart_json
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .to_string(),
+        std::fs::read(&chart_json).map_err(|e| e.to_string())?,
+    )?;
+    if let Some(img) = find_image(&folder, "song") {
+        let name = img.file_name().unwrap().to_string_lossy().to_string();
+        add(name, std::fs::read(&img).map_err(|e| e.to_string())?)?;
+    }
+    if let Some(list) = vsc {
+        for f in list {
+            if !safe_component(&f.name) {
+                continue;
+            }
+            add(format!("{}.vsc", f.name), f.text.into_bytes())?;
+        }
+    }
+    zw.finish().map_err(|e| e.to_string())?;
+
+    Ok(out.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+pub fn export_svc(app: AppHandle, id: String, vsc: Option<Vec<VscFile>>) -> Result<String, String> {
+    export_pack(&app, &id, ".svc", vsc)
+}
+
+#[tauri::command]
+pub fn export_zip(app: AppHandle, id: String, vsc: Option<Vec<VscFile>>) -> Result<String, String> {
+    export_pack(&app, &id, ".zip", vsc)
+}
+
+/// 往谱面目录写文本文件（"导出为 vsc" 按钮）
+#[tauri::command]
+pub fn write_file(app: AppHandle, id: String, fname: String, data: String) -> Result<(), String> {
+    if !safe_component(&fname) {
+        return Err(format!("非法文件名: {fname}"));
+    }
+    let folder = chart_folder(&app, &id).ok_or_else(|| String::from("非法 id"))?;
+    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    std::fs::write(folder.join(fname), data).map_err(|e| e.to_string())
+}
+
+/// 在文件管理器里定位文件（替代 Electron 的 shell.showItemInFolder）
+#[tauri::command]
+pub fn show_file(app: AppHandle, id: String, fname: String) -> Result<(), String> {
+    let folder = chart_folder(&app, &id).ok_or_else(|| String::from("非法 id"))?;
+    let target = folder.join(&fname);
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("explorer")
+            .arg(format!("/select,{}", target.display()))
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg("-R")
+            .arg(&target)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&folder)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// 删除谱面：目录 + charts.json 条目
+#[tauri::command]
+pub fn remove_chart(app: AppHandle, id: String) -> Result<bool, String> {
+    let root = data_root(&app);
+    let folder = chart_folder(&app, &id).ok_or_else(|| String::from("非法 id"))?;
+    let mut list = read_charts_list(&root);
+    let before = list.len();
+    list.retain(|c| c["id"].as_str() != Some(id.as_str()));
+    if folder.exists() {
+        std::fs::remove_dir_all(&folder).map_err(|e| format!("删除目录失败: {e}"))?;
+    }
+    if list.len() != before {
+        write_charts_list(&root, &list)?;
+    }
+    Ok(true)
+}
+
+/// 导入封面：走已有的文件路径（Electron 的 import-sprite）
+#[tauri::command]
+pub fn import_sprite(app: AppHandle, id: String, fp: String) -> Result<bool, String> {
+    let folder = chart_folder(&app, &id).ok_or_else(|| String::from("非法 id"))?;
+    let src = std::path::PathBuf::from(&fp);
+    let ext = src
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy().to_lowercase()))
+        .ok_or_else(|| String::from("文件没有扩展名"))?;
+    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    std::fs::copy(&src, folder.join(format!("song{ext}"))).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+/// 导入背景图：弹对话框选图，存成 bg<ext>
+#[tauri::command]
+pub async fn import_background(app: AppHandle, id: String) -> Result<bool, String> {
+    let folder = chart_folder(&app, &id).ok_or_else(|| String::from("非法 id"))?;
+    let Some(picked) = app
+        .dialog()
+        .file()
+        .add_filter("pictures", &["png", "jpg", "gif", "jpeg"])
+        .blocking_pick_file()
+    else {
+        return Ok(false);
+    };
+    let src = picked.into_path().map_err(|e| e.to_string())?;
+    let ext = src
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy().to_lowercase()))
+        .ok_or_else(|| String::from("文件没有扩展名"))?;
+    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    std::fs::copy(&src, folder.join(format!("bg{ext}"))).map_err(|e| e.to_string())?;
+    Ok(true)
 }

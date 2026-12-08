@@ -476,10 +476,10 @@ export default class ChartManager {
     fs.unlinkSync(backupPath)
   }
   export_svc(id: string) {
-    this._export_chart(id, '.svc')
+    return this._export_chart(id, '.svc')
   }
   export_zip(id: string) {
-    this._export_chart(id, '.zip')
+    return this._export_chart(id, '.zip')
   }
 
   show_file(id: string, fp: string) {
@@ -879,7 +879,7 @@ export default class ChartManager {
 
   private _export_chart(id: string, ext: string) {
     const chart = this.data.find((v) => v.id === id)
-    if (!chart) return
+    if (!chart) return ''
     const zip = new AdmZip()
     const chart_folder = path.join(this.charts_folder, id)
     zip.addLocalFile(path.join(chart_folder, 'song' + chart.ext))
@@ -889,6 +889,7 @@ export default class ChartManager {
 
     zip.writeZip(path.join(this.charts_folder, id + ext))
     shell.showItemInFolder(path.join(this.charts_folder, id + ext))
+    return path.join(this.charts_folder, id + ext)
   }
 
   private init_json() {

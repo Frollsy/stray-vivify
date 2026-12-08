@@ -508,8 +508,18 @@ export class Chart extends StopClass {
     const r = this.save()
     if (!r) return
     await r
-    if (ext == 'svc') await Invoke('export-svc', { id: this.id })
-    else if (ext == 'zip') await Invoke('export-zip', { id: this.id })
+    // 顺便把每个难度序列化成游戏可读的 .vsc 一起打进包里
+    const names = ['OPENING', 'MIDDLE', 'FINALE', 'ENCORE']
+    const vsc = this.diffs.map((d, i) => ({
+      name: names[i] ?? `DIFF${i + 1}`,
+      text: Chart_diff.to_vsc(d).join('\n')
+    }))
+    try {
+      const path = await Invoke(ext == 'svc' ? 'export-svc' : 'export-zip', { id: this.id, vsc })
+      notify.success(`已导出：${path}`)
+    } catch (e) {
+      notify.error(`导出失败：${String(e)}`)
+    }
   }
 
   init_playfield(start_from_now = false) {

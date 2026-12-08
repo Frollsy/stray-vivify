@@ -134,10 +134,10 @@ const Handler = (mw: Electron.BrowserWindow) => {
       }
     },
     'export-svc': function (_, { id }) {
-      chart_manager.export_svc(id)
+      return chart_manager.export_svc(id)
     },
     'export-zip': (_, { id }) => {
-      chart_manager.export_zip(id)
+      return chart_manager.export_zip(id)
     },
     'import-zip': function (_, { fp, id }) {
       return chart_manager.import_chart(fp, id)

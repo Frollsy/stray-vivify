@@ -82,6 +82,13 @@ pub fn run() {
             commands::read_osz,
             commands::import_osz_pics,
             commands::close_osz,
+            commands::export_svc,
+            commands::export_zip,
+            commands::write_file,
+            commands::show_file,
+            commands::remove_chart,
+            commands::import_sprite,
+            commands::import_background,
         ])
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {

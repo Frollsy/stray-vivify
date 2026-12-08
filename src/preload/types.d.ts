@@ -140,14 +140,17 @@ export type Invoke = {
   'export-svc': {
     arg: {
       id: string
+      /** 渲染层用 Chart_diff.to_vsc 生成的游戏可读谱面，打进包里 */
+      vsc?: { name: string; text: string }[]
     }
-    r: void
+    r: string
   }
   'export-zip': {
     arg: {
       id: string
+      vsc?: { name: string; text: string }[]
     }
-    r: void
+    r: string
   }
   'import-zip': {
     arg: {
