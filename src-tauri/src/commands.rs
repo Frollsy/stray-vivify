@@ -209,9 +209,18 @@ fn write_charts_list(root: &std::path::Path, list: &[serde_json::Value]) -> Resu
 }
 
 /// 选音乐文件（对应 Electron 的 ask-song）
+///
+/// 必须 async：Tauri 的同步命令跑在主线程上，而 `blocking_pick_file` 会阻塞到用户选完，
+/// 两者一叠就把主线程（连带 webview）锁死——表现就是"点导入没反应"。
+/// 所以统一丢到阻塞线程池里跑。
 #[tauri::command]
-pub fn ask_song(app: AppHandle) -> Option<AskResult> {
-    pick_file(&app, "Music Files", &["mp3", "wav", "ogg", "m4a"])
+pub async fn ask_song(app: AppHandle) -> Option<AskResult> {
+    tauri::async_runtime::spawn_blocking(move || {
+        pick_file(&app, "Music Files", &["mp3", "wav", "ogg", "m4a"])
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 fn pick_file(app: &AppHandle, name: &str, extensions: &[&str]) -> Option<AskResult> {
@@ -235,13 +244,26 @@ fn pick_file(app: &AppHandle, name: &str, extensions: &[&str]) -> Option<AskResu
 #[tauri::command]
 pub async fn ask_file(app: AppHandle, file: Vec<String>) -> Option<String> {
     let (name, extensions) = file.split_first()?;
-    let extensions: Vec<_> = extensions.iter().map(String::as_str).collect();
-    pick_file(&app, name, &extensions).map(|picked| picked.path)
+    let name = name.clone();
+    let extensions: Vec<String> = extensions.to_vec();
+    tauri::async_runtime::spawn_blocking(move || {
+        let refs: Vec<&str> = extensions.iter().map(String::as_str).collect();
+        pick_file(&app, &name, &refs).map(|picked| picked.path)
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 /// 导入歌曲：建目录 / 拷音频 / 顺带迁移同目录的谱面 JSON，并登记到 charts.json
+/// 导入歌曲（世界阻塞操作丢到阻塞线程池，避免卡住主线程/界面）
 #[tauri::command]
-pub fn import_song(app: AppHandle, id: String, path: String) -> ImportResult {
+pub async fn import_song(app: AppHandle, id: String, path: String) -> ImportResult {
+    tauri::async_runtime::spawn_blocking(move || import_song_inner(app, id, path))
+        .await
+        .unwrap_or(ImportResult { state: ImportState::Failed, folder: None, json: None, reason: Some(String::from("导入线程异常")) })
+}
+fn import_song_inner(app: AppHandle, id: String, path: String) -> ImportResult {
     let fail = |reason: String| ImportResult {
         state: ImportState::Failed,
         folder: None,
@@ -443,7 +465,12 @@ fn register_chart(
 
 /// svc / zip：包里带 chart.json 的谱面包，整体解包即可
 #[tauri::command]
-pub fn import_zip(app: AppHandle, id: String, fp: String) -> bool {
+pub async fn import_zip(app: AppHandle, id: String, fp: String) -> bool {
+    tauri::async_runtime::spawn_blocking(move || import_zip_inner(app, id, fp))
+        .await
+        .unwrap_or(false)
+}
+fn import_zip_inner(app: AppHandle, id: String, fp: String) -> bool {
     if id.is_empty() || id.contains('/') || id.contains('\\') || id.contains("..") {
         return false;
     }
@@ -529,7 +556,12 @@ pub fn import_zip(app: AppHandle, id: String, fp: String) -> bool {
 
 /// osz：解析全部 .osu 并生成 vs-chart.json
 #[tauri::command]
-pub fn import_osz(app: AppHandle, id: String, fp: String) -> i64 {
+pub async fn import_osz(app: AppHandle, id: String, fp: String) -> i64 {
+    tauri::async_runtime::spawn_blocking(move || import_osz_inner(app, id, fp))
+        .await
+        .unwrap_or(0)
+}
+fn import_osz_inner(app: AppHandle, id: String, fp: String) -> i64 {
     if id.is_empty() || id.contains('/') || id.contains('\\') || id.contains("..") {
         return 0;
     }
@@ -640,7 +672,10 @@ pub fn import_mcz(app: AppHandle, _id: String, _fp: String) -> i64 {
 
 #[tauri::command]
 pub async fn ask_vsb(app: AppHandle) -> Option<AskResult> {
-    pick_file(&app, "VSB", &["vsb"])
+    tauri::async_runtime::spawn_blocking(move || pick_file(&app, "VSB", &["vsb"]))
+        .await
+        .ok()
+        .flatten()
 }
 
 #[tauri::command]
@@ -768,12 +803,22 @@ fn export_pack(
 }
 
 #[tauri::command]
-pub fn export_svc(app: AppHandle, id: String, vsc: Option<Vec<VscFile>>) -> Result<String, String> {
+pub async fn export_svc(app: AppHandle, id: String, vsc: Option<Vec<VscFile>>) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || export_svc_inner(app, id, vsc))
+        .await
+        .unwrap_or_else(|e| Err(format!("导出线程异常: {e}")))
+}
+fn export_svc_inner(app: AppHandle, id: String, vsc: Option<Vec<VscFile>>) -> Result<String, String> {
     export_pack(&app, &id, ".svc", vsc)
 }
 
 #[tauri::command]
-pub fn export_zip(app: AppHandle, id: String, vsc: Option<Vec<VscFile>>) -> Result<String, String> {
+pub async fn export_zip(app: AppHandle, id: String, vsc: Option<Vec<VscFile>>) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || export_zip_inner(app, id, vsc))
+        .await
+        .unwrap_or_else(|e| Err(format!("导出线程异常: {e}")))
+}
+fn export_zip_inner(app: AppHandle, id: String, vsc: Option<Vec<VscFile>>) -> Result<String, String> {
     export_pack(&app, &id, ".zip", vsc)
 }
 
@@ -820,7 +865,12 @@ pub fn show_file(app: AppHandle, id: String, fname: String) -> Result<(), String
 
 /// 删除谱面：目录 + charts.json 条目
 #[tauri::command]
-pub fn remove_chart(app: AppHandle, id: String) -> Result<bool, String> {
+pub async fn remove_chart(app: AppHandle, id: String) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || remove_chart_inner(app, id))
+        .await
+        .unwrap_or_else(|e| Err(format!("删除线程异常: {e}")))
+}
+fn remove_chart_inner(app: AppHandle, id: String) -> Result<bool, String> {
     let root = data_root(&app);
     let folder = chart_folder(&app, &id).ok_or_else(|| String::from("非法 id"))?;
     let mut list = read_charts_list(&root);
@@ -853,12 +903,18 @@ pub fn import_sprite(app: AppHandle, id: String, fp: String) -> Result<bool, Str
 #[tauri::command]
 pub async fn import_background(app: AppHandle, id: String) -> Result<bool, String> {
     let folder = chart_folder(&app, &id).ok_or_else(|| String::from("非法 id"))?;
-    let Some(picked) = app
-        .dialog()
-        .file()
-        .add_filter("pictures", &["png", "jpg", "gif", "jpeg"])
-        .blocking_pick_file()
-    else {
+    let picker = app.clone();
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        picker
+            .dialog()
+            .file()
+            .add_filter("pictures", &["png", "jpg", "gif", "jpeg"])
+            .blocking_pick_file()
+    })
+    .await
+    .ok()
+    .flatten();
+    let Some(picked) = picked else {
         return Ok(false);
     };
     let src = picked.into_path().map_err(|e| e.to_string())?;
