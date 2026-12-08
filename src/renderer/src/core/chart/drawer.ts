@@ -179,6 +179,8 @@ export class DiffDrawer extends StopClass {
   canvas_height: number
   /** 音符与长条身的渲染由引擎的 Scene 驱动 */
   backend: PixiNoteBackend
+  /** 被隐藏的时间组（每帧从 diff.groups 刷新） */
+  #hidden_groups = new Set<number>()
   scene: Scene<NotePair>
   #scene_notes_version = -1
   #scene_diff_index = -1
@@ -205,6 +207,8 @@ export class DiffDrawer extends StopClass {
       timing: diff.timing,
       meter: Storage.settings.meter,
       time: () => this.chart.audio.current_time,
+    // 按时间组隐藏：group 未标注的照常显示
+    filter: (n) => n.group === undefined || !this.#hidden_groups.has(n.group),
       window: {
         ahead: Storage.settings.pooling.ahead,
         behind: Storage.settings.pooling.ahead,
@@ -391,6 +395,7 @@ export class DiffDrawer extends StopClass {
     this.drawers.waveform?.update(time)
 
     // 音符/长条：引擎 Scene 一帧一次（内部自己判断是否需要重建可见集）
+    this.#refresh_hidden_groups()
     this.#sync_scene()
     this.scene.tick()
 
@@ -426,6 +431,17 @@ export class DiffDrawer extends StopClass {
   }
 
   /** 把 Chart_diff 的当前状态同步给 Scene：换 diff / 增删改 / 拍号 / 窗口参数 */
+  /** 每帧把 diff.groups 里的 hidden 摊平成集合，供 filter 用（组很少，开销可忽略） */
+  #refresh_hidden_groups() {
+    const groups = this.chart.diff.diff?.groups
+    if (!groups || groups.length == 0) {
+      if (this.#hidden_groups.size) this.#hidden_groups.clear()
+      return
+    }
+    this.#hidden_groups.clear()
+    for (const g of groups) if (g.hidden) this.#hidden_groups.add(g.id)
+  }
+
   #sync_scene() {
     const pooling = Storage.settings.pooling
     const diff_index = this.diff.diff_index.value

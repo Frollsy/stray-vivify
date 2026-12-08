@@ -5,6 +5,7 @@ import DiffRef from '@renderer/components/chart-v2/svg-lane/diff-ref.vue'
 import { Storage } from '@renderer/core/storage'
 import { computed } from 'vue'
 import { fn_components, normalize_fn_tabs } from '@renderer/core/misc/fn-tabs'
+import FnGroups from '@renderer/components/chart-v2/chart-tabs/small/fn-groups.vue'
 
 const chart = Chart.$current
 const d_ref = chart.refs.diff_ref
@@ -12,11 +13,14 @@ const d_ref = chart.refs.diff_ref
 const fn_tabs = computed(() => normalize_fn_tabs(Storage.settings.fn_tabs))
 const left_fns = computed(() => fn_components(fn_tabs.value.left))
 const right_fns = computed(() => fn_components(fn_tabs.value.right))
+// 当前难度有没有时间组：有就强制显示左栏（放组列表）
+const has_groups = computed(() => (chart.diff.diff?.groups?.length ?? 0) > 0)
 </script>
 
 <template>
   <div class="chart-main">
-    <div v-if="left_fns.length" class="chart-fn fn-wrapper">
+    <div v-if="left_fns.length || has_groups" class="chart-fn fn-wrapper">
+      <fn-groups />
       <component :is="fn.component" v-for="fn in left_fns" :key="fn.id" />
     </div>
     <!--  when comparing in bg-mode  -->

@@ -22,6 +22,8 @@ export interface Note {
   snm?: number
   /** 长条时长；有 len 即为 hold */
   len?: number
+  /** 时间组 id（1..99）；宿主用它做按组隐藏 */
+  group?: number
 }
 
 export type NoteKind = 'chip' | 'bumper' | 's' | 'hold' | 'hold_bumper' | 'bomb'

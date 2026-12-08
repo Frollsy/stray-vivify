@@ -71,6 +71,8 @@ export interface SceneOptions<D extends NoteDisplay> {
    * 避免两套时钟各算一遍。
    */
   time?: () => number
+  /** 重建前过滤：返回 false 的 note 不进入可见集（按时间组隐藏用） */
+  filter?: (note: Note) => boolean
 }
 
 export interface SceneFrameResult {
@@ -100,6 +102,7 @@ export class Scene<D extends NoteDisplay = NoteDisplay> {
   #pool: DisplayPool<D>
 
   #visibleScratch: Note[] = []
+  #filter: ((note: Note) => boolean) | undefined
   #beatScratch: BeatLine[] = []
   #barScratch: number[] = []
   #emptyBeats: BeatLine[] = []
@@ -113,6 +116,7 @@ export class Scene<D extends NoteDisplay = NoteDisplay> {
   #lastResult: SceneFrameResult | null = null
 
   constructor(options: SceneOptions<D>) {
+    this.#filter = options.filter
     this.#backend = options.backend
     this.#store = new NoteStore(options.notes ?? [])
     this.#timing = new TimingMap(options.timing && options.timing.length ? options.timing : [{ time: 0, bpm: 120, num: 4, den: 4 }])
@@ -235,6 +239,12 @@ export class Scene<D extends NoteDisplay = NoteDisplay> {
   #rebuild(): void {
     const [t0, t1] = this.window.range
     this.#store.collectVisible(t0, t1, this.#visibleScratch)
+    if (this.#filter) {
+      const keep = this.#filter
+      let w = 0
+      for (const n of this.#visibleScratch) if (keep(n)) this.#visibleScratch[w++] = n
+      this.#visibleScratch.length = w
+    }
     this.#pool.bind(this.#visibleScratch)
     this.#timing.beatLinesInRange(t0, t1, this.#meter, this.#beatScratch)
     this.#timing.barLinesInRange(t0, t1, this.#barScratch)
