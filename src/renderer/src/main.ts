@@ -21,6 +21,14 @@ import { AntiAddiction } from '@renderer/core/misc/anti-addiction'
 import { CheckUpdate } from '@renderer/core/misc/check-update'
 import { birthday } from '@renderer/core/misc/birthday'
 
+/**
+ * Electron 的页面没有默认右键菜单，WebView2 / WebKit 有。
+ * 编辑器里右键是"删除音符"（走 mousedown button 2），系统菜单会打断连点；
+ * 这里把默认菜单统一关掉——只 preventDefault，不 stopPropagation，
+ * 应用自己的 contextmenu 监听（列表右键删除、时间轴 ctrl 右键）照常工作。
+ */
+window.addEventListener('contextmenu', (e) => e.preventDefault(), { capture: true })
+
 const app = createApp(App).use(
   createModal({
     transitionTime: 200,
