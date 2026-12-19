@@ -1,4 +1,4 @@
-# 构建 stray/vivify 1.3.0（Tauri 迁移版）
+# 构建 stray/vivify 1.3.1（Tauri 迁移版）
 
 外壳是 Tauri（Rust + 系统 WebView），渲染层是原来的 Pixi。
 **Windows / macOS / Linux 用的是同一份源码**，只有第 0 步的原生依赖不同。
@@ -90,7 +90,7 @@ cargo build --release --locked --manifest-path src-tauri/Cargo.toml
 
 ## 4. 放数据并运行
 
-程序按**可执行文件同级目录**找 `charts/`、`skin/`、`external/`：
+程序按**可执行文件同级目录**找 `charts/`、`skin/`、`external/`。从 Git 克隆或使用 GitHub 自动生成的源码包时，请先从同版本发布包取出 `skin/`，并新建空的 `charts/` 目录。
 
 ```bash
 # macOS / Linux
@@ -120,9 +120,9 @@ Copy-Item charts,skin,external src-tauri\target\release\ -Recurse
 ## 6. 导入和已知限制
 
 在曲目列表导入音频、OSZ 和 SVC。在编辑器里导入 VSB 会给当前曲目新增一个难度。
-发布源码包的 `charts/` 带有六张可直接打开的示例谱。
+1.3.1 发布包的谱面列表初始为空。升级时先备份旧目录，解压到新目录后再复制原有的整个 `charts/` 目录。
 
-VSP / MCZ 导入、导出、备份恢复、皮肤切换、外部 mod、无边框窗口、试玩全屏仍待迁移。
+支持导出 VSC 和打包 SVC / ZIP。VSP / MCZ 导入、备份恢复、皮肤切换、外部 mod、无边框窗口、试玩全屏仍待迁移。
 
 ## 7. 想核对改动
 

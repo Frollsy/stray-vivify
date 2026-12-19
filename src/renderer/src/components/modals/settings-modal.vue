@@ -1,4 +1,5 @@
 <script lang="ts" setup>
+import { MAX_METER } from '@renderer/core/engine/timing-map'
 import SimpleModal from '@renderer/components/modals/simple-modal.vue'
 import AButton from '@renderer/components/a-elements/a-button.vue'
 import { Storage } from '@renderer/core/storage'
@@ -65,7 +66,8 @@ onUnmounted(() => {
         <div>最高流速</div>
         <a-number-input v-model="r.settings.max_scale" class="settings-in" min="1" />
         <div>最高分度</div>
-        <a-number-input v-model="r.settings.max_meter" class="settings-in" min="1" />
+        <a-number-input v-model="r.settings.max_meter" class="settings-in" min="1" :max="MAX_METER" />
+        <ds>分音滑条上限为 {{ MAX_METER }}，默认值为 64。</ds>
         <div>Stats面板</div>
         <a-checkbox2 v-model="r.settings.song_stats" />
         <div>彩色Stats</div>
@@ -77,6 +79,12 @@ onUnmounted(() => {
 
         <div>滚轮反转</div>
         <a-checkbox2 v-model="r.settings.reverse_scroll" />
+        <div>拖拽连续放置</div>
+        <a-checkbox2 v-model="r.settings.drag_add" />
+        <ds>按住左键拖动时连续添加短音符。关闭后仍可单击添加和拖动已有音符。</ds>
+        <div>允许重叠放置</div>
+        <a-checkbox2 v-model="r.settings.allow_note_overlap" />
+        <ds>开启后，单击已有音符可在同一位置叠放，按住拖动仍可移动音符。关闭后保留已叠放的音符。</ds>
         <div>延迟（视觉）</div>
         <a-number-input v-model="r.settings.offset1" class="settings-in" />
         <div>密度采样间隔</div>

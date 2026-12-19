@@ -1,4 +1,5 @@
-import { computed, ComputedRef, onUnmounted, Ref, ref, toRaw } from 'vue'
+import { TimingMap } from '../engine/timing-map'
+import { computed, ComputedRef, onUnmounted, Ref, ref, shallowRef, toRaw } from 'vue'
 import { Chart, ms } from './chart'
 import { utils } from '../utils'
 import { Storage } from '@renderer/core/storage'
@@ -174,8 +175,7 @@ export class Chart_diff extends StopClass {
   last_update: number
   // 小节线
   bar_list: ms[]
-  // 分音 [t, 等级]
-  beat_list: [ms, number][]
+  private beatMap?: TimingMap
 
   // which is for note之间的X分音
   // 我想做一个和pjsk.moe那种差不多的谱面导出所以加了一个分音的list
@@ -208,7 +208,7 @@ export class Chart_diff extends StopClass {
 
   sr: Ref<ChartTypeV2.SongStats>
   max_lane: Ref<number>
-  ai_mod = ref<[number, string][]>([])
+  ai_mod = shallowRef<[number, string][]>([])
 
   constructor(chart: Chart, index?: number) {
     super()
@@ -233,7 +233,6 @@ export class Chart_diff extends StopClass {
     this.redo = []
     this.last_update = 0
     this.bar_list = []
-    this.beat_list = []
     this.section_list = []
     this.shown_timing_list = {
       bar_list: [],
@@ -519,8 +518,6 @@ export class Chart_diff extends StopClass {
   }
 
   update_meter() {
-    console.log(Storage.settings.meter)
-    this.update_beat_line_list()
     this.update_t(this.visible)
   }
 
@@ -590,38 +587,24 @@ export class Chart_diff extends StopClass {
     }
   }
 
-  /* 分音线 */
+  // 仅在时轴变化时重建索引。切换分音时只计算当前可见区间。
   update_beat_line_list() {
-    this.beat_list = []
-    const v = this.timing
-    const den = Storage.settings.meter
+    this.beatMap = this.timing.length ? new TimingMap(this.timing) : undefined
+  }
 
-    // Available snap divisors that are <= den, in order (coarsest to finest)
-    const mod = [1, 4, 8, 16, 32, 48, 64].filter((snap) => snap <= den)
-
-    function to_level(beat_index: number) {
-      // Find the coarsest snap divisor that this beat falls on
-      for (let i = 0; i < mod.length; i++) {
-        const snap = mod[i]
-        if (beat_index % (den / snap) === 0) {
-          return i + 1
-        }
-      }
-      return mod.length + 1 // Fallback
+  private visibleBeats([start, end]: [number, number]): [ms, number][] {
+    const length = this.chart.audio.length
+    if (!this.beatMap || start >= length) return []
+    const lines = this.beatMap.beatLinesInRange(start, Math.min(end, length), Storage.settings.meter)
+    // DrawerExtension 按数组引用复用图形，保留相邻窗口中未改变的线。
+    const previous = new Map(this.shown_timing_list.beat_list.map((line) => [line[0], line]))
+    const beats: [ms, number][] = []
+    for (const { time, level } of lines) {
+      if (time >= length) break
+      const old = previous.get(time)
+      beats.push(old && old[1] === level ? old : [time, level])
     }
-
-    for (let i = 0; i < v.length; i++) {
-      const timing = v[i]
-      const end = this.timing_end_time(timing, v, this.chart.audio.length)
-
-      const time_per_beat = (240 / (timing.bpm * den)) * 1000
-      let beat_index = 0
-
-      for (let time = timing.time; time < end; time += time_per_beat) {
-        this.beat_list.push([time, to_level(beat_index)])
-        beat_index++
-      }
-    }
+    return beats
   }
 
   /**
@@ -729,11 +712,14 @@ export class Chart_diff extends StopClass {
     const r: boolean[] = []
     const undo: (() => void)[] = []
     for (let i = 0; i < v.length; i++) {
-      r.push(this.add_note(v[i]))
+      const added = this.add_note(v[i])
+      r.push(added)
+      if (!added) continue
       undo.push(() => {
         this.undo_add(v[i])
       })
     }
+    if (!undo.length) return false
     this.push_undo(() => {
       undo.forEach((v) => v())
     })
@@ -742,7 +728,6 @@ export class Chart_diff extends StopClass {
   }
 
   remove_note_with_undo(...v: ChartTypeV2.note[] | number[]) {
-    const r: boolean[] = []
     const notes: ChartTypeV2.note[] = []
     v.forEach((ele: ChartTypeV2.note | number) => {
       if (typeof ele == 'number') {
@@ -751,23 +736,19 @@ export class Chart_diff extends StopClass {
         notes.push(ele)
       }
     })
-    for (const ele of notes) {
-      r.push(this.remove_note(ele))
-    }
+    const removed = notes.filter((ele) => this.remove_note(ele))
+    if (!removed.length) return false
     this.push_undo(() => {
       // 1.3.0 这里原本调用 this.undo_add(ele)，而 undo_add 的语义是「删除」，
       // 于是撤销一次删除什么都不会发生（音符凭空消失）。这里恢复成「加回去」，
       // 并把 redo 方向按组登记，避免 20 个音符产生 20 条独立 redo。
-      const restored: ChartTypeV2.note[] = []
-      for (const ele of notes) {
-        if (this.add_note(ele)) restored.push(ele)
-      }
+      for (const ele of removed) this.insertNote(ele)
       this.push_redo(() => {
-        this.remove_note_with_undo(...restored)
+        this.remove_note_with_undo(...removed)
       })
     })
     this.fuck_shown(this.chart.audio.current_time, true)
-    return r.every((a) => a)
+    return removed.length === notes.length
   }
 
   undo_add(v: ChartTypeV2.note) {
@@ -778,14 +759,15 @@ export class Chart_diff extends StopClass {
   }
 
   undo_remove(v: ChartTypeV2.note) {
-    this.add_note(v)
+    this.insertNote(v)
     this.push_redo(() => {
       this.redo_remove(v)
     })
   }
 
   redo_add(v: ChartTypeV2.note) {
-    this.add_note_with_undo(v)
+    this.insertNote(v)
+    this.push_undo(() => this.undo_add(v))
   }
 
   redo_remove(v: ChartTypeV2.note) {
@@ -883,7 +865,7 @@ export class Chart_diff extends StopClass {
 
     this.shown_timing_list = {
       bar_list,
-      beat_list: slice_pairs(this.beat_list, visible[0], visible[1]),
+      beat_list: this.visibleBeats(visible),
       ticks: slice_pairs(this.ticks, tick_visible[0], tick_visible[1]),
       section_list
     }
@@ -1046,8 +1028,43 @@ export class Chart_diff extends StopClass {
     this.fuck_shown(this.chart.audio.current_time, true)
   }
 
-  check_aimod() {
-    this.ai_mod.value = aiMod(this.diff)
+  // 自动保存会替换音符对象，而镜像等操作会原地修改音符。
+  // 按检查实际使用的字段比较，兼顾这两种情况。
+  private checkedNotes = new Float64Array(0)
+  private checkedNearest = NaN
+
+  check_aimod(force = false) {
+    const notes = this.toRaw
+    const nearest = Storage.settings.nearest
+    if (this.checkedNotes.length !== notes.length * 5) {
+      this.checkedNotes = new Float64Array(notes.length * 5)
+      force = true
+    }
+    const prev = this.checkedNotes
+    let changed = force || nearest !== this.checkedNearest
+    for (let i = 0; i < notes.length; i++) {
+      const n = notes[i]
+      const j = i * 5
+      const len = 'len' in n ? n.len : -1
+      const snm = 'snm' in n ? n.snm : -1
+      const time = n.time ?? -Infinity
+      if (
+        prev[j] === time &&
+        prev[j + 1] === n.lane &&
+        prev[j + 2] === n.width &&
+        prev[j + 3] === len &&
+        prev[j + 4] === snm
+      ) continue
+      changed = true
+      prev[j] = time
+      prev[j + 1] = n.lane
+      prev[j + 2] = n.width
+      prev[j + 3] = len
+      prev[j + 4] = snm
+    }
+    if (!changed) return
+    this.ai_mod.value = aiMod(this.diff, nearest)
+    this.checkedNearest = nearest
   }
 
   // idk why im going to make this stupid thing, but you know that's kind of shitposting
@@ -1164,7 +1181,7 @@ export class Chart_diff extends StopClass {
     // and at last first remove the old notes, and add the new notes
     const apply = (remove: ChartTypeV2.note[], add: ChartTypeV2.note[]) => {
       for (const note of remove) this.remove_note(note)
-      for (const note of add) this.add_note(note)
+      for (const note of add) this.insertNote(note)
       this.force_fuck()
     }
 
@@ -1201,9 +1218,8 @@ export class Chart_diff extends StopClass {
    */
   private add_note(note: ChartTypeV2.note): boolean {
     note.time = Math.floor(note.time)
-    // 查重只在「同一 time」的邻域内做深比较：time 相等是 is_equal 成立的必要条件，
-    // 因此 O(n) 全表深比较可以降为 O(log n + k)（k = 同 time 的音符数）
-    if (this.findNote(note) !== -1) return false
+    const allowOverlap = Storage.settings.allow_note_overlap
+    if (!allowOverlap && this.findNote(note) !== -1) return false
 
     fix_note(note)
 
@@ -1217,11 +1233,17 @@ export class Chart_diff extends StopClass {
       if (snapped !== null) note.time = snapped
     }
 
+    if (!allowOverlap && this.findNote(note) !== -1) return false
+    this.insertNote(note)
+    return true
+  }
+
+  // 撤销和重做恢复原始落点及层数，不受当前吸附和叠放开关影响。
+  private insertNote(note: ChartTypeV2.note) {
     // 用 upperBound 而不是 binarySearch：同 time 的新音符稳定追加在既有音符之后
     const pos = this.upperBoundTime(note.time)
     this.notes.splice(pos, 0, note)
     this.notes_version++
-    return true
   }
 
   /** 首个 time >= 目标时间的位置 */
@@ -1292,11 +1314,17 @@ export class Chart_diff extends StopClass {
 
   private findNote(n: ChartTypeV2.note): number {
     const notes = this.notes
+    let match = -1
     for (let i = this.lowerBoundTime(n.time); i < notes.length; i++) {
       const candidate = notes[i]
       if (candidate.time !== n.time) break
-      if (utils.is_equal(n, candidate)) return i
+      // 优先命中实际点选的那一层。自动保存后对象可能已替换，此时按属性匹配。
+      if (candidate === n) return i
+      if (candidate.lane !== n.lane || candidate.width !== n.width || candidate.group !== n.group)
+        continue
+      if ('len' in n ? 'len' in candidate && candidate.len === n.len
+        : 'snm' in candidate && candidate.snm === n.snm) match = i
     }
-    return -1
+    return match
   }
 }

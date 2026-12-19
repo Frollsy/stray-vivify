@@ -504,6 +504,8 @@ export namespace storages {
     max_scale: number
     max_meter: number
     reverse_scroll: boolean
+    drag_add: boolean
+    allow_note_overlap: boolean
     lane_width: number
 
     show_bpm_bottom: boolean

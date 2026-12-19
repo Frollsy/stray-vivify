@@ -7,6 +7,12 @@
  *      （旧 `update_bar_section_list` / `update_beat_line_list` 都是整曲生成）
  */
 
+// 允许自定义高分音，但不能把旧配置中的超大整数传给滑条或网格循环。
+export const MAX_METER = 256
+export function validMeter(value: number): boolean {
+  return Number.isInteger(value) && value >= 1 && value <= MAX_METER
+}
+
 export interface Timing {
   time: number
   bpm: number
@@ -102,6 +108,7 @@ export class TimingMap {
    */
   beatLinesInRange(t0: number, t1: number, meter: number, out: BeatLine[] = []): BeatLine[] {
     out.length = 0
+    if (!validMeter(meter) || !Number.isFinite(t0) || !Number.isFinite(t1)) return out
     if (t1 < t0) {
       const s = t0
       t0 = t1
@@ -120,6 +127,9 @@ export class TimingMap {
       // 窗口上界是闭的，段末是开的（段末那一根交给下一段以 k=0 提供，避免重复）
       const firstK = Math.ceil((from - seg.time) / perBeat - 1e-9)
       const lastK = Math.floor((to - seg.time) / perBeat + 1e-9)
+      // 极端 BPM 或时间戳也不能令 k++ 停滞或耗尽渲染进程内存。
+      if (!Number.isSafeInteger(firstK) || !Number.isSafeInteger(lastK)) continue
+      if (lastK - firstK + 1 > 8192 - out.length) continue
       for (let k = firstK; k <= lastK; k++) {
         const time = seg.time + k * perBeat
         if (time >= segEnd && segEnd !== Infinity) break

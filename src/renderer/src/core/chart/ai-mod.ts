@@ -1,12 +1,10 @@
-import { ChartTypeV2 } from '@preload/chart-types'
+import type { ChartTypeV2 } from '@preload/chart-types'
 import { utils } from '@renderer/core/utils'
-import { Storage } from '@renderer/core/storage'
 
 type normal_note = ChartTypeV2.normal_note
 type hold_note = ChartTypeV2.hold_note
 
-export function aiMod(diff: ChartTypeV2.diff): [number, string][] {
-  const nearest = Storage.settings.nearest
+export function aiMod(diff: ChartTypeV2.diff, nearest: number): [number, string][] {
   const results: [number, string][] = []
   const checkedPairs = new Set<string>()
 
@@ -51,6 +49,11 @@ export function aiMod(diff: ChartTypeV2.diff): [number, string][] {
   const SEG = 2000 // 窗口长度
   const STEP = SEG * 0.75 // 步进
   let prevActiveHolds: IHold[] = []
+  // 编辑工具可能暂时打乱时间顺序。已排序时用双指针，未排序时保留原遍历顺序。
+  const sorted = normals.every((n, i) => !i || normals[i - 1].note.time <= n.note.time)
+  let first = 0
+  let last = 0
+  let previousEnd = -Infinity
 
   for (let start = minT; start < maxT + SEG; start += STEP) {
     const end = start + SEG
@@ -61,22 +64,28 @@ export function aiMod(diff: ChartTypeV2.diff): [number, string][] {
     const activeHolds = [...continued, ...newHolds]
 
     // 活跃 normal
-    const activeNormals = normals.filter((n) => n.note.time >= start && n.note.time < end)
+    if (sorted) {
+      while (first < normals.length && normals[first].note.time < start) first++
+      while (last < normals.length && normals[last].note.time < end) last++
+    }
+    const activeNormals = sorted
+      ? normals.slice(first, last)
+      : normals.filter((n) => n.note.time >= start && n.note.time < end)
 
     // 1. normal ↔ normal
     for (let i = 0; i < activeNormals.length; i++) {
       const a = activeNormals[i]
       for (let j = i + 1; j < activeNormals.length; j++) {
         const b = activeNormals[j]
+        if (sorted && b.note.time - a.note.time > nearest) break
+        // 两个音符均落在上一窗口时，此对已检查。无需为每个重叠对分配字符串键。
+        if (a.note.time < previousEnd && b.note.time < previousEnd) continue
         if (!utils.around(a.note.time, b.note.time, nearest)) continue
         const intA = laneInt(a.note.lane, a.note.width)
         const intB = laneInt(b.note.lane, b.note.width)
         if (!contains(intA, intB) && !contains(intB, intA)) continue
         // 地雷之间允许完全覆盖
         if (a.note.snm === 1 && b.note.snm === 1) continue
-        const key = pairKey(a.idx, b.idx)
-        if (checkedPairs.has(key)) continue
-        checkedPairs.add(key)
         results.push([a.note.time, 'normal overlap'])
       }
     }
@@ -140,6 +149,7 @@ export function aiMod(diff: ChartTypeV2.diff): [number, string][] {
       }
     }
 
+    previousEnd = end
     prevActiveHolds = activeHolds
   }
 

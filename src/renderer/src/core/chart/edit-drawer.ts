@@ -54,7 +54,7 @@ class Pending {
    * on sprite.mousedown would set this to true, preventing add-note of canvas.mousedown
    * if none sprite is clicked, enables add-note
    */
-  pre_drag = false
+  pre_drag: ChartTypeV2.note | null = null
   dragging_width = 0
   len: number = 0
 
@@ -79,10 +79,6 @@ class Pending {
       note: pending_note_drawer,
       ln: pending_ln_drawer
     }
-    this.diff_drawer.add_on('scale-changed', () => {
-      this.update_pending()
-    })
-    this.diff_drawer.add_on('audio-time-update', () => this.update_pending())
     this.bind_clipboard()
     psd.p = this
   }
@@ -93,10 +89,6 @@ class Pending {
 
   get snm() {
     return NoteType.snm
-  }
-
-  set snm(_) {
-    this.recreate()
   }
 
   _time: number = 0
@@ -233,18 +225,19 @@ class Pending {
     this.hold_fixed = false
     this.len = 0
     this.hold_fixed_time = 0
-    NoteClipboard.clear()
+    NoteClipboard.clipboard.value = []
+    NoteClipboard.clipboard_width = 0
     this.recreate()
     this.update_pending()
   }
 
   /** trigger on mousedown */
-  pre_drag_start() {
-    this.pre_drag = true
+  pre_drag_start(note: ChartTypeV2.note) {
+    this.pre_drag = note
   }
 
   pre_drag_end() {
-    this.pre_drag = false
+    this.pre_drag = null
   }
 
   /* trigger on mousemove */
@@ -253,11 +246,9 @@ class Pending {
     if (this.dragging) return
 
     this.dragging = true
-    if (this.select) {
-      if (NoteClipboard.selected.includes(note)) {
-        this.dragging_notes = NoteClipboard.selected.map((x) => x)
-      }
-    } else this.dragging_notes = [note]
+    this.dragging_notes = NoteClipboard.selected.includes(note)
+      ? [...NoteClipboard.selected]
+      : [note]
     this.dragging_base_lane = Math.min(...this.dragging_notes.map((x) => x.lane))
     this.dragging_base_time = Math.min(...this.dragging_notes.map((x) => x.time))
     this.dragging_delta = note.time - this.dragging_base_time
@@ -276,7 +267,7 @@ class Pending {
 
   cancel_drag() {
     this.dragging = false
-    this.pre_drag = false
+    this.pre_drag = null
     this.dragging_base_time = 0
     this.dragging_base_lane = 0
     this.dragging_notes = []
@@ -519,17 +510,48 @@ export function editable_note_drawer(this: DiffDrawer, chart: Chart) {
     }
     shadow.recreate()
   }
-  function del_note(n: ChartTypeV2.note) {
-    if (pending.hold_fixed) return
-    if (NoteClipboard.selected.includes(n)) {
-      diff.remove_note_with_undo(...NoteClipboard.selected)
-      utils.clear_arr(NoteClipboard.selected)
-      return
-    }
-    if (!diff.remove_note_with_undo(to_note(n))) notify.error('删除note失败。')
+  const editable = () => route.tab.value == 1 && chart.audio.paused
+  let lastPlacement: string | null = null
+  // 点击已有音符时等到松键再放置，以便区分叠放和移动。
+  let stackClick: { x: number; y: number } | null = null
+  let deleting: Set<ChartTypeV2.note> | null = null
+
+  function canPaint() {
+    return (
+      editable() &&
+      Storage.settings.drag_add &&
+      NoteType.w > 0 &&
+      !NoteType.h &&
+      !pending.hold_fixed &&
+      !pending.pre_drag &&
+      !pending.dragging &&
+      !select.selecting &&
+      !NoteClipboard.clipboard.value.length
+    )
   }
 
-  const to_note = chart.diff.to_note
+  function placementKey() {
+    return [Math.floor(pending.time), pending.lane, NoteType.w, NoteType.snm].join('/')
+  }
+
+  function markForDeletion(sprite: Sprite) {
+    const note = note_of(sprite)
+    if (!note || !deleting || deleting.has(note)) return
+    if (NoteClipboard.selected.includes(note)) {
+      for (const selected of NoteClipboard.selected) deleting.add(selected)
+    } else deleting.add(note)
+  }
+
+  function finishDeletion() {
+    const notes = deleting
+    deleting = null
+    if (!notes || !editable()) return
+    if (notes.size && !diff.remove_note_with_undo(...notes)) notify.error('删除note失败。')
+    NoteClipboard.selected = NoteClipboard.selected.filter((note) => !notes.has(note))
+    shadow.recreate()
+    RefreshAll.refresh('select')
+  }
+
   type SpriteWithNote = Sprite & { __sv_note?: ChartTypeV2.note | null; __sv_bound?: boolean }
   const note_of = (sprite: Sprite): ChartTypeV2.note | null =>
     (sprite as SpriteWithNote).__sv_note ?? null
@@ -544,24 +566,22 @@ export function editable_note_drawer(this: DiffDrawer, chart: Chart) {
       }
     })
     sprite.on('mousedown', (ev) => {
-      console.log('sprite: mousedown')
-      if (psd.p?.hold_fixed) return
-      if (!ev.ctrlKey && !ev.altKey) pending.pre_drag_start()
+      const note = note_of(sprite)
+      if (!note || !editable() || pending.hold_fixed || ev.button != 0) return
+      // 短音符工具允许在长条上直接落点。
+      if (!ev.ctrlKey && !ev.altKey && (!('len' in note) || NoteType.h || NoteType.w == 0)) {
+        pending.pre_drag_start(note)
+      }
       ev.stopPropagation()
     })
-    sprite.on('rightclick', () => {
-      const note = note_of(sprite)
-      if (note) del_note(note)
+    // Pixi 的 rightdown 先于原生 mousedown，单击也要记录按下时的音符。
+    sprite.on('rightdown', (ev) => {
+      if (!editable() || ev.ctrlKey) return
+      deleting = new Set()
+      markForDeletion(sprite)
     })
-    sprite.on('mousemove', () => {
-      const note = note_of(sprite)
-      if (!note) return
-      // show() at pixi-editor.vue
-      if (pending.pre_drag) shadow.drawer.remove()
-      pending.drag_start(note)
-    })
-    sprite.on('mouseup', () => {
-      pending.pre_drag_end()
+    sprite.on('mousemove', (ev) => {
+      if (deleting && ev.buttons & 2 && editable()) markForDeletion(sprite)
     })
     sprite.eventMode = 'static'
   }
@@ -626,11 +646,31 @@ export function editable_note_drawer(this: DiffDrawer, chart: Chart) {
     if (e.altKey) pending.time = mouse_time
     else pending.time = diff.nearest(mouse_time)
     pending.lane = lane
-    pending.snm = NoteType.snm
 
     pending.display = pending.time >= 0
     pending.update_pending()
   }
+  // 滚动和缩放只更新预览，连续放置仅在鼠标移动时触发。
+  function reanchor() {
+    if (
+      !editable() ||
+      !pending.display ||
+      pending.dragging ||
+      pending.hold_fixed ||
+      select.selecting
+    ) {
+      pending.update_pending()
+      return
+    }
+    update_pending({
+      offsetX: pointer_last.x,
+      offsetY: pointer_last.y,
+      altKey: GlobalStat.func_keys.value.alt
+    })
+  }
+  this.add_on('scale-changed', reanchor)
+  this.add_on('audio-time-update', reanchor)
+
   function mousein() {
     pending.display = chart.audio.paused
   }
@@ -645,31 +685,90 @@ export function editable_note_drawer(this: DiffDrawer, chart: Chart) {
   })
 
   const event_handle = () => {
-    this.app.canvas.addEventListener(
+    const canvas = this.app.canvas
+    function cancelGesture() {
+      window.removeEventListener('mouseup', releaseOutside)
+      window.removeEventListener('blur', cancelGesture)
+      lastPlacement = null
+      stackClick = null
+      deleting = null
+      pending.pre_drag_end()
+      if (pending.dragging) pending.cancel_drag()
+      if (select.selecting) select.cleanup()
+      shadow.show()
+    }
+    function releaseOutside(e: MouseEvent) {
+      if (e.button == 2) finishDeletion()
+      cancelGesture()
+    }
+    canvas.addEventListener(
       'mousemove',
       (e) => {
-        update_pending(e)
-
+        if (!(e.buttons & 1)) {
+          lastPlacement = null
+          stackClick = null
+          pending.pre_drag_end()
+          if (pending.dragging) pending.cancel_drag()
+        }
+        if (pending.pre_drag && !pending.dragging && editable()) {
+          if (stackClick && Math.hypot(e.offsetX - stackClick.x, e.offsetY - stackClick.y) < 3)
+            return
+          stackClick = null
+          shadow.drawer.remove()
+          pending.drag_start(pending.pre_drag)
+        }
+        if (!(e.buttons & 2)) deleting = null
         pointer_last.x = e.offsetX
         pointer_last.y = e.offsetY
+        update_pending(e)
+        if (lastPlacement === null || !canPaint() || !pending.display) return
+        const key = placementKey()
+        if (lastPlacement === key) return
+        lastPlacement = key
+        diff.add_notes_with_undo(pending.pending_note)
       },
       true
     )
-    this.app.canvas.addEventListener('mouseenter', mousein)
-    this.app.canvas.addEventListener('mouseleave', mouseout)
-    this.app.canvas.addEventListener('mousedown', (e) => {
-      if (!chart.audio.paused) return
-      if (e.button == 2 && !e.ctrlKey) pending.on_right()
-      if (e.button == 0 && !e.ctrlKey) pending.on_click()
+    canvas.addEventListener('mouseenter', mousein)
+    canvas.addEventListener('mouseleave', mouseout)
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault())
+    canvas.addEventListener('mousedown', (e) => {
+      if (!editable() || (e.button != 0 && e.button != 2)) return
+      window.addEventListener('mouseup', releaseOutside)
+      window.addEventListener('blur', cancelGesture)
+      if (e.button == 2) {
+        if (e.ctrlKey) return
+        deleting ??= new Set()
+        pending.on_right()
+        return
+      }
+      pointer_last.x = e.offsetX
+      pointer_last.y = e.offsetY
+      update_pending(e)
+      if (!e.ctrlKey && pending.display) {
+        if (
+          pending.pre_drag &&
+          Storage.settings.allow_note_overlap &&
+          (NoteType.w > 0 || NoteClipboard.clipboard.value.length)
+        ) {
+          stackClick = { x: e.offsetX, y: e.offsetY }
+        } else {
+          lastPlacement = canPaint() ? placementKey() : null
+          pending.on_click()
+        }
+      }
+      if (!pending.pre_drag) select.on_mousedown(e)
     })
-    this.app.canvas.addEventListener('mouseup', (e) => {
-      pending.drop()
-      shadow.show()
-      select.on_mouseup(e.offsetX)
-    })
-    this.app.canvas.addEventListener('mousedown', (e) => {
-      if (!chart.audio.paused) return
-      select.on_mousedown(e)
+    canvas.addEventListener('mouseup', (e) => {
+      if (e.button == 2) finishDeletion()
+      if (e.button == 0) {
+        if (editable() && stackClick && pending.pre_drag && !e.ctrlKey) {
+          pending.pre_drag_end()
+          pending.on_click()
+        } else if (editable()) pending.drop()
+        select.on_mouseup(e.offsetX)
+      }
+      cancelGesture()
     })
   }
   return {

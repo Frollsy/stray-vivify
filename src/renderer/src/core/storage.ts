@@ -1,3 +1,4 @@
+import { validMeter } from './engine/timing-map'
 import { storages } from '@preload/types'
 import { computed, ref, toRaw, watch } from 'vue'
 import { utils } from '@renderer/core/utils'
@@ -6,7 +7,7 @@ import { GlobalStat } from '@renderer/core/globalStat'
 
 export const Version = {
   val: 15,
-  str: '1.3.0'
+  str: '1.3.1'
 }
 const storage = ref<storages.storage_scheme>({
   settings: {
@@ -15,6 +16,8 @@ const storage = ref<storages.storage_scheme>({
     max_scale: 20,
     max_meter: 64,
     reverse_scroll: false,
+    drag_add: true,
+    allow_note_overlap: false,
     lane_width: 130,
     show_bottom_timing: true,
     show_bpm_bottom: true,
@@ -148,6 +151,9 @@ export const Storage = {
     const parsed = JSON.parse(data) as storages.storage_scheme
     utils.less_assign(this.data.value, parsed)
     this.data.value.version = Version.val
+    const settings = this.data.value.settings
+    if (!validMeter(settings.max_meter)) settings.max_meter = 64
+    if (!validMeter(settings.meter)) settings.meter = Math.min(4, settings.max_meter)
     // pooling 的上界会被持久化，改默认值对存量安装无效，所以在加载时收敛一次。
     // 超过这两个量级意味着「约 10 秒谱面常驻为精灵」，不可能是手动调出来的意图；
     // 判定条件单调、幂等，每次加载都安全。

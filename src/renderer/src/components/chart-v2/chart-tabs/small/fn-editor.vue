@@ -1,4 +1,5 @@
 <script lang="ts" setup>
+import { validMeter } from '@renderer/core/engine/timing-map'
 import { computed } from 'vue'
 import { Storage } from '@renderer/core/storage'
 import ARange from '@renderer/components/a-elements/a-range.vue'
@@ -20,6 +21,7 @@ const meter = computed({
     return Storage.settings.meter
   },
   set(v) {
+    if (!validMeter(v) || v === Storage.settings.meter) return
     Storage.settings.meter = v
     Chart.current?.diff.update_meter()
     EventHub.dispatch('meter-changed')
